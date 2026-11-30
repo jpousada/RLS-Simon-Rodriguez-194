@@ -1,0 +1,150 @@
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useDb, CONCEPTOS, METODOS, BANCOS } from '../stores/db'
+import { hoy, bs, usd, fecha, round2 } from '../utils/format'
+import SubirArchivo from '../components/SubirArchivo.vue'
+
+const db = useDb()
+const router = useRouter()
+const esMiembro = db.rol === 'miembro'
+const f = ref({
+  miembroId: esMiembro ? db.miembroActual?.id : '',
+  fecha: hoy(),
+  monto: '',
+  moneda: 'Bs',
+  metodo: 'pago_movil',
+  bancoOrigen: '',
+  cuentaId: db.cuentas.find((c) => c.moneda === 'Bs')?.id || db.cuentas[0]?.id,
+  referencia: '',
+  concepto: 'cuota',
+  prestamoId: '',
+  nota: '',
+  comprobante: null,
+})
+const verificarYa = ref(db.esTesorero)
+const error = ref('')
+const listo = ref(null)
+
+const tasa = computed(() => db.tasaDe(f.value.fecha))
+const equivalente = computed(() => {
+  const m = Number(f.value.monto)
+  if (!tasa.value || !(m > 0)) return null
+  return f.value.moneda === 'USD' ? bs(round2(m * tasa.value.valor)) : usd(round2(m / tasa.value.valor))
+})
+const prestamosMiembro = computed(() => db.prestamos.filter((p) => p.miembroId === f.value.miembroId && p.estado === 'aprobado' && db.estadoPrestamo(p).saldo > 0))
+const cuentasMoneda = computed(() => db.cuentas.filter((c) => c.moneda === f.value.moneda))
+const estadoCuotas = computed(() => (f.value.miembroId ? db.estadoCuotas(f.value.miembroId) : null))
+
+watch(() => f.value.moneda, (m) => {
+  if (!cuentasMoneda.value.some((c) => c.id === f.value.cuentaId)) f.value.cuentaId = cuentasMoneda.value[0]?.id || ''
+  if (m === 'USD' && f.value.metodo === 'pago_movil') f.value.metodo = 'efectivo'
+})
+watch(() => f.value.metodo, (m) => {
+  if (m === 'efectivo') f.value.bancoOrigen = 'Efectivo'
+  if (m === 'zelle') { f.value.bancoOrigen = 'Zelle / banco en EE. UU.'; f.value.moneda = 'USD' }
+})
+watch(() => [f.value.concepto, f.value.miembroId], () => {
+  if (f.value.concepto === 'prestamo' && prestamosMiembro.value.length === 1) f.value.prestamoId = prestamosMiembro.value[0].id
+})
+
+function enviar() {
+  error.value = ''
+  try {
+    if (!f.value.bancoOrigen) throw new Error('Seleccione el banco de origen')
+    if (!f.value.cuentaId) throw new Error('Seleccione la cuenta de la Logia donde se recibió el pago')
+    const p = db.registrarPago({ ...f.value, prestamoId: f.value.concepto === 'prestamo' ? f.value.prestamoId : null })
+    if (verificarYa.value && db.esTesorero) db.verificarPago(p.id)
+    listo.value = p
+  } catch (e) {
+    error.value = e.message
+    window.scrollTo(0, 0)
+  }
+}
+function otro() {
+  listo.value = null
+  f.value = { ...f.value, monto: '', referencia: '', nota: '', comprobante: null }
+}
+</script>
+
+<template>
+  <h1>Registrar pago</h1>
+  <div v-if="listo" class="card">
+    <div class="aviso ok">
+      Pago registrado{{ listo.estado === 'verificado' ? ' y verificado' : '. Queda pendiente hasta que el Tesorero lo verifique' }}.
+    </div>
+    <p>Monto: <b>{{ listo.moneda === 'USD' ? usd(listo.monto) : bs(listo.monto) }}</b> · Tasa congelada del {{ fecha(listo.fecha) }}: <b>{{ bs(listo.tasa) }}</b> por dólar<br />
+      Equivale a <b>{{ usd(listo.montoUSD) }}</b> / <b>{{ bs(listo.montoBs) }}</b></p>
+    <div class="acciones">
+      <button class="btn" @click="otro">Registrar otro pago</button>
+      <button class="btn sec" @click="router.push('/pagos')">Ver pagos</button>
+    </div>
+  </div>
+
+  <form v-else class="card grid" @submit.prevent="enviar">
+    <div v-if="error" class="aviso error">{{ error }}</div>
+    <div v-if="esMiembro && !db.miembroActual" class="aviso warn">Su usuario no está vinculado a un miembro.</div>
+
+    <div class="fila">
+      <label v-if="!esMiembro">Miembro
+        <select v-model="f.miembroId" required>
+          <option value="" disabled>Seleccione…</option>
+          <option v-for="m in db.miembros.filter((x) => x.activo)" :key="m.id" :value="m.id">{{ m.nombre }}</option>
+        </select>
+      </label>
+      <label>Fecha del pago <input v-model="f.fecha" type="date" :max="hoy()" required /></label>
+      <label>Concepto
+        <select v-model="f.concepto"><option v-for="(v, k) in CONCEPTOS" :key="k" :value="k">{{ v }}</option></select>
+      </label>
+    </div>
+
+    <div v-if="estadoCuotas && f.concepto === 'cuota'" class="muted">
+      Cuota mensual: {{ usd(estadoCuotas.cuota) }} · Pendiente por cuotas: <b>{{ usd(estadoCuotas.deuda) }}</b>
+    </div>
+
+    <label v-if="f.concepto === 'prestamo'">Préstamo al que abona
+      <select v-model="f.prestamoId" required>
+        <option value="" disabled>Seleccione…</option>
+        <option v-for="p in prestamosMiembro" :key="p.id" :value="p.id">{{ usd(p.total) }} · {{ p.motivo }} · saldo {{ usd(db.estadoPrestamo(p).saldo) }}</option>
+      </select>
+      <span v-if="!prestamosMiembro.length" class="muted">Este miembro no tiene préstamos activos.</span>
+    </label>
+
+    <div class="fila">
+      <label>Moneda
+        <select v-model="f.moneda"><option value="Bs">Bolívares (Bs)</option><option value="USD">Dólares (USD)</option></select>
+      </label>
+      <label>Monto <input v-model="f.monto" type="number" step="0.01" min="0.01" inputmode="decimal" required /></label>
+      <label>Método
+        <select v-model="f.metodo"><option v-for="(v, k) in METODOS" :key="k" :value="k">{{ v }}</option></select>
+      </label>
+    </div>
+
+    <div class="aviso" :class="tasa ? 'info' : 'error'">
+      <template v-if="tasa">Tasa del {{ fecha(f.fecha) }}: <b>{{ bs(tasa.valor) }}</b> por dólar ({{ tasa.fuente }}). <span v-if="equivalente">Equivale a <b>{{ equivalente }}</b>.</span> Esta tasa queda guardada con el pago.</template>
+      <template v-else>No hay tasa registrada para el {{ fecha(f.fecha) }}. El Tesorero debe cargarla antes de registrar pagos con esta fecha.</template>
+    </div>
+
+    <div class="fila">
+      <label>Banco de origen (desde donde pagó)
+        <select v-model="f.bancoOrigen" required>
+          <option value="" disabled>Seleccione…</option>
+          <option v-for="b in BANCOS" :key="b" :value="b">{{ b }}</option>
+        </select>
+      </label>
+      <label>Cuenta de la Logia que recibió
+        <select v-model="f.cuentaId" required>
+          <option v-for="c in cuentasMoneda" :key="c.id" :value="c.id">{{ c.nombre }} ({{ c.banco }})</option>
+        </select>
+        <span v-if="!cuentasMoneda.length" class="muted">No hay cuentas en {{ f.moneda }}. El Tesorero puede crearlas en Configuración.</span>
+      </label>
+      <label>N.º de referencia <input v-model="f.referencia" :required="f.metodo !== 'efectivo'" :placeholder="f.metodo === 'efectivo' ? 'Opcional' : ''" /></label>
+    </div>
+
+    <SubirArchivo v-model="f.comprobante" />
+    <label>Nota (opcional) <textarea v-model="f.nota" rows="2"></textarea></label>
+    <label v-if="db.esTesorero" class="check"><input v-model="verificarYa" type="checkbox" /> Marcar como verificado de una vez</label>
+
+    <div class="acciones"><button class="btn" :disabled="!tasa">Registrar pago</button></div>
+  </form>
+</template>

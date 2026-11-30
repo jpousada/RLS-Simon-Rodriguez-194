@@ -1,0 +1,81 @@
+<script setup>
+import { ref, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { useDb } from '../stores/db'
+import { cargarDemo } from '../utils/demo'
+
+const db = useDb()
+const router = useRouter()
+const primeraVez = computed(() => db.usuarios.length === 0)
+const usuario = ref('')
+const clave = ref('')
+const clave2 = ref('')
+const nombre = ref('')
+const error = ref('')
+const cargando = ref(false)
+
+async function entrar() {
+  error.value = ''
+  try {
+    await db.entrar(usuario.value, clave.value)
+    router.push('/')
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function crearTesorero() {
+  error.value = ''
+  if (clave.value.length < 4) return (error.value = 'La contraseña debe tener al menos 4 caracteres')
+  if (clave.value !== clave2.value) return (error.value = 'Las contraseñas no coinciden')
+  try {
+    await db.crearUsuario({ usuario: usuario.value, clave: clave.value, rol: 'tesorero', nombre: nombre.value })
+    db.guardarConfig({ tesorero: nombre.value })
+    await db.entrar(usuario.value, clave.value)
+    router.push('/configuracion')
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function demo() {
+  cargando.value = true
+  await cargarDemo(db)
+  await db.entrar('tesorero', '1234')
+  router.push('/')
+}
+</script>
+
+<template>
+  <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: linear-gradient(160deg, #1f3a5f, #2c5282)">
+    <div class="card" style="width: 100%; max-width: 400px; margin: 0">
+      <div style="text-align: center; margin-bottom: 16px">
+        <div style="font-size: 2rem; color: var(--oro)">⚖</div>
+        <h1 style="margin: 4px 0">Tesorería</h1>
+        <div class="muted">R∴L∴S∴ Simón Rodríguez N.º 194</div>
+      </div>
+
+      <div v-if="error" class="aviso error">{{ error }}</div>
+
+      <form v-if="!primeraVez" class="grid" @submit.prevent="entrar">
+        <label>Usuario <input v-model="usuario" autocomplete="username" required /></label>
+        <label>Contraseña <input v-model="clave" type="password" autocomplete="current-password" required /></label>
+        <button class="btn">Entrar</button>
+      </form>
+
+      <template v-else>
+        <div class="aviso info">Primera vez: cree la cuenta del Tesorero, o pruebe la aplicación con datos de ejemplo.</div>
+        <form class="grid" @submit.prevent="crearTesorero">
+          <label>Nombre del Tesorero <input v-model="nombre" required /></label>
+          <label>Usuario <input v-model="usuario" required /></label>
+          <label>Contraseña <input v-model="clave" type="password" required /></label>
+          <label>Repetir contraseña <input v-model="clave2" type="password" required /></label>
+          <button class="btn">Crear cuenta y empezar</button>
+        </form>
+        <div style="text-align: center; margin: 14px 0 6px" class="muted">o</div>
+        <button class="btn sec" style="width: 100%" :disabled="cargando" @click="demo">Probar con datos de ejemplo</button>
+        <p class="muted" style="margin-top: 8px">Usuarios de ejemplo: <b>tesorero</b>, <b>auditor</b> y <b>jperez</b> (miembro), todos con contraseña <b>1234</b>. Puede borrarlos luego desde Configuración.</p>
+      </template>
+    </div>
+  </div>
+</template>
