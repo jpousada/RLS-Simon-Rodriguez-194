@@ -34,7 +34,7 @@ export async function cargarDemo(db) {
   db.mesesCerrados = []
   db.auditoria = []
   await db.crearUsuario({ usuario: 'tesorero', clave: '1234', rol: 'tesorero', miembroId: 'm1', nombre: 'Carlos Méndez' })
-  await db.crearUsuario({ usuario: 'auditor', clave: '1234', rol: 'auditor', nombre: 'Comisión de Hacienda' })
+  await db.crearUsuario({ usuario: 'venerable', clave: '1234', rol: 'venerable', miembroId: 'm2', nombre: 'Luis Herrera' })
   await db.crearUsuario({ usuario: 'jperez', clave: '1234', rol: 'miembro', miembroId: 'm3', nombre: 'José Pérez' })
 
   // Pagos de cuotas: algunos al día, otros atrasados
@@ -60,9 +60,9 @@ export async function cargarDemo(db) {
   // Otros ingresos y egresos
   const m1 = addMonths(inicio + '-01', 1)
   db.registrarIngreso({ fecha: addDays(m1, 12), monto: 35, moneda: 'USD', categoria: 'tronco', descripcion: 'Tronco de beneficencia tenida', cuentaId: 'caja-usd' })
-  db.registrarEgreso({ fecha: addDays(m1, 3), monto: round2(25 * db.tasaDe(addDays(m1, 3)).valor), moneda: 'Bs', categoria: 'alquiler', beneficiario: 'Inmobiliaria del Templo', descripcion: 'Alquiler del templo', cuentaId: 'banesco' }, true)
-  db.registrarEgreso({ fecha: addDays(m1, 20), monto: 15, moneda: 'USD', categoria: 'capitacion', beneficiario: 'Gran Logia', descripcion: 'Capitación trimestral', cuentaId: 'caja-usd' }, true)
-  db.registrarEgreso({ fecha: addDays(h, -2), monto: 8, moneda: 'USD', categoria: 'servicios', beneficiario: 'Ferretería', descripcion: 'Materiales de mantenimiento', cuentaId: 'caja-usd' })
+  db.registrarEgreso({ fecha: addDays(m1, 3), monto: round2(25 * db.tasaDe(addDays(m1, 3)).valor), moneda: 'Bs', categoria: 'condominio', beneficiario: 'Inmobiliaria del Templo', descripcion: 'Alquiler del templo', cuentaId: 'banesco' }, true)
+  db.registrarEgreso({ fecha: addDays(m1, 20), monto: 15, moneda: 'USD', categoria: 'glrv', beneficiario: 'Gran Logia', descripcion: 'Capitación trimestral', cuentaId: 'caja-usd' }, true)
+  db.registrarEgreso({ fecha: addDays(h, -2), monto: 8, moneda: 'USD', categoria: 'gastos', beneficiario: 'Ferretería', descripcion: 'Materiales de mantenimiento', cuentaId: 'caja-usd' })
 
   // Préstamo aprobado con una cuota vencida y uno solicitado
   const pr = db.solicitarPrestamo({ miembroId: 'm4', monto: 60, motivo: 'Gastos médicos', nCuotas: 4, frecuencia: 'mensual' })

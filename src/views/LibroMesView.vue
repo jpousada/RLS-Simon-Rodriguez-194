@@ -1,0 +1,69 @@
+<script setup>
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { useDb } from '../stores/db'
+import { fecha, num, nombreMes, aCSV, descargar } from '../utils/format'
+import { libroDelMes, mesesDelLibro } from '../utils/libro'
+import Encabezado from '../components/Encabezado.vue'
+import Firmas from '../components/Firmas.vue'
+
+const db = useDb()
+const route = useRoute()
+const ym = computed(() => route.params.ym)
+const libro = computed(() => libroDelMes(db, ym.value))
+const acumulado = computed(() => {
+  const t = { inBs: 0, inUsd: 0, egBs: 0, egUsd: 0 }
+  for (const m of mesesDelLibro(db).filter((x) => x <= ym.value)) {
+    const l = libroDelMes(db, m).total
+    for (const k in t) t[k] += l[k]
+  }
+  return t
+})
+const n = (v) => (v == null || v === 0 ? '' : num(v))
+const imprimir = () => window.print()
+function excel() {
+  const F = [[db.config.logia], [`Contabilidad ${nombreMes(ym.value)}`], [], ['Fecha', 'Descripción', 'Forma de pago', 'Referencia', 'Ingresos Bs', 'Ingresos USD', 'Egresos Bs', 'Egresos USD', 'Saldo Bs', 'Saldo USD']]
+  for (const f of libro.value.filas) F.push([fecha(f.fecha), f.descripcion, f.forma, f.referencia, f.inBs ?? '', f.inUsd ?? '', f.egBs ?? '', f.egUsd ?? '', f.saldoBs, f.saldoUsd])
+  const t = libro.value.total
+  F.push(['Total mensual', '', '', '', t.inBs, t.inUsd, t.egBs, t.egUsd], ['Acumulado', '', '', '', acumulado.value.inBs, acumulado.value.inUsd, acumulado.value.egBs, acumulado.value.egUsd], [], ['', '', '', 'Ingreso por capitaciones', libro.value.capitaciones.bs, libro.value.capitaciones.usd])
+  descargar(`contabilidad-${ym.value}.csv`, aCSV(F), 'text/csv')
+}
+</script>
+
+<template>
+  <div class="acciones no-print" style="margin-bottom: 12px">
+    <h1 style="margin: 0; text-transform: capitalize">Contabilidad {{ nombreMes(ym) }}</h1>
+    <div class="acciones der">
+      <button class="btn sec" @click="excel">Exportar a Excel</button>
+      <button class="btn" @click="imprimir">Imprimir / PDF</button>
+    </div>
+  </div>
+  <div v-if="db.mesCerrado(ym + '-01')" class="aviso info no-print">Mes cerrado: sus movimientos ya no se pueden modificar.</div>
+  <div class="doc">
+    <Encabezado :titulo="'Contabilidad ' + nombreMes(ym).toUpperCase()" />
+    <div class="tabla-wrap">
+      <table class="libro">
+        <thead>
+          <tr><th rowspan="2">Fecha</th><th rowspan="2">Descripción</th><th rowspan="2">Forma de pago</th><th rowspan="2">Referencia</th><th colspan="2" class="c">Ingresos</th><th colspan="2" class="c">Egresos</th><th colspan="2" class="c">Saldo</th></tr>
+          <tr><th class="n">Bs</th><th class="n">USD equiv.</th><th class="n">Bs</th><th class="n">USD equiv.</th><th class="n">Bs</th><th class="n">USD $</th></tr>
+        </thead>
+        <tbody>
+          <tr class="muted"><td></td><td colspan="7">Saldo al cierre del mes anterior</td><td class="n">{{ num(libro.saldoInicial.bs) }}</td><td class="n">{{ num(libro.saldoInicial.usd) }}</td></tr>
+          <tr v-for="f in libro.filas" :key="f.origen + f.id">
+            <td style="white-space: nowrap">{{ fecha(f.fecha) }}</td><td class="desc">{{ f.descripcion }}</td><td>{{ f.forma }}</td><td>{{ f.referencia }}</td>
+            <td class="n">{{ n(f.inBs) }}</td><td class="n">{{ n(f.inUsd) }}</td><td class="n">{{ n(f.egBs) }}</td><td class="n">{{ n(f.egUsd) }}</td>
+            <td class="n">{{ num(f.saldoBs) }}</td><td class="n">{{ num(f.saldoUsd) }}</td>
+          </tr>
+          <tr v-if="!libro.filas.length"><td colspan="10" class="vacio">Sin movimientos este mes</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><td colspan="4">TOTAL MENSUAL</td><td class="n">{{ num(libro.total.inBs) }}</td><td class="n">{{ num(libro.total.inUsd) }}</td><td class="n">{{ num(libro.total.egBs) }}</td><td class="n">{{ num(libro.total.egUsd) }}</td><td class="n">{{ num(libro.saldoFinal.bs) }}</td><td class="n">{{ num(libro.saldoFinal.usd) }}</td></tr>
+          <tr><td colspan="4">Acumulado</td><td class="n">{{ num(acumulado.inBs) }}</td><td class="n">{{ num(acumulado.inUsd) }}</td><td class="n">{{ num(acumulado.egBs) }}</td><td class="n">{{ num(acumulado.egUsd) }}</td><td colspan="2"></td></tr>
+          <tr><td colspan="4">Ingreso por capitaciones</td><td class="n">{{ num(libro.capitaciones.bs) }}</td><td class="n">{{ num(libro.capitaciones.usd) }}</td><td colspan="4"></td></tr>
+        </tfoot>
+      </table>
+    </div>
+    <p class="muted">USD equiv.: equivalencia en dólares a la tasa BCV del día de cada movimiento.</p>
+    <Firmas />
+  </div>
+</template>

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { useDb, CAT_EGRESO, CAT_INGRESO } from '../stores/db'
+import { useDb, CAT_EGRESO, nombreCatEgreso, CAT_INGRESO } from '../stores/db'
 import { hoy, fecha, money, usd, bs, mes, finDeMes, round2 } from '../utils/format'
 import Modal from '../components/Modal.vue'
 import Estado from '../components/Estado.vue'
@@ -31,7 +31,7 @@ const equivForm = computed(() => {
 
 function abrir(tipo) {
   error.value = ''
-  form.value = { tipo, fecha: hoy(), monto: '', moneda: 'Bs', categoria: tipo === 'egreso' ? 'servicios' : 'donacion', beneficiario: '', descripcion: '', referencia: '', cuentaId: db.cuentas.find((c) => c.moneda === 'Bs')?.id || '', soporte: null, aprobar: true }
+  form.value = { tipo, fecha: hoy(), monto: '', moneda: 'Bs', categoria: tipo === 'egreso' ? 'gastos' : 'donacion', beneficiario: '', descripcion: '', referencia: '', cuentaId: db.cuentas.find((c) => c.moneda === 'Bs')?.id || '', soporte: null, aprobar: true }
 }
 function cambiarMoneda() {
   if (!cuentasForm.value.some((c) => c.id === form.value.cuentaId)) form.value.cuentaId = cuentasForm.value[0]?.id || ''
@@ -99,7 +99,7 @@ function intentar(fn) {
       <thead><tr><th>Fecha</th><th>Categoría</th><th>Beneficiario</th><th>Cuenta</th><th class="n">Monto</th><th class="n">USD</th><th>Soporte</th><th>Estado</th><th></th></tr></thead>
       <tbody>
         <tr v-for="e in egresos" :key="e.id">
-          <td>{{ fecha(e.fecha) }}</td><td>{{ CAT_EGRESO[e.categoria] }}</td><td>{{ e.beneficiario }}<div class="muted">{{ e.descripcion }}</div></td>
+          <td>{{ fecha(e.fecha) }}</td><td>{{ nombreCatEgreso(e.categoria) }}</td><td>{{ e.beneficiario }}<div class="muted">{{ e.descripcion }}</div></td>
           <td>{{ db.nombreCuenta(e.cuentaId) }}</td><td class="n">{{ money(e.monto, e.moneda) }}</td><td class="n">{{ usd(e.montoUSD) }}</td>
           <td><Adjunto :archivo="e.soporte" /></td><td><Estado :v="e.estado" /></td>
           <td class="acciones">

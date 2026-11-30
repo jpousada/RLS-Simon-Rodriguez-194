@@ -5,3 +5,5 @@ dist
 .env.local
 *.local
 .DS_Store
+# Datos reales de la Logia (cédulas, montos): no subir a GitHub
+src/data/datos-logia.json

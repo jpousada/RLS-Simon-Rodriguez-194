@@ -43,7 +43,7 @@ function exportar() {
 <template>
   <div class="acciones" style="margin-bottom: 12px">
     <h1 style="margin: 0">{{ db.rol === 'miembro' ? 'Mis pagos' : 'Pagos de miembros' }}</h1>
-    <RouterLink v-if="db.rol !== 'auditor'" to="/pagos/nuevo" class="btn der">+ Registrar pago</RouterLink>
+    <RouterLink to="/pagos/nuevo" class="btn der">+ Registrar pago</RouterLink>
   </div>
 
   <div class="card fila no-print">

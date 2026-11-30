@@ -81,7 +81,7 @@ const misPagos = computed(() => (yo.value ? db.pagos.filter((p) => p.miembroId =
   <template v-else>
     <div class="grid g4" style="margin-bottom: 16px">
       <div class="kpi"><div class="lbl">Tasa de hoy</div><div class="val">{{ tasa ? bs(tasa.valor) : '—' }}</div><div class="sub">{{ tasa?.fuente || 'sin cargar' }}</div></div>
-      <div class="kpi"><div class="lbl">Saldo total (equivalente)</div><div class="val">{{ usd(totalUSD) }}</div><div class="sub">con la tasa de cada movimiento</div></div>
+      <div class="kpi"><div class="lbl">Capital actual</div><div class="val">{{ usd(totalUSD) }}</div><div class="sub">{{ saldos.map((c) => money(c.saldo, c.moneda)).join(' + ') }}</div></div>
       <div class="kpi"><div class="lbl">Ingresos de {{ nombreMes(mesAct) }}</div><div class="val" style="color: var(--verde)">{{ usd(delMes.ingUSD) }}</div><div class="sub">{{ bs(delMes.ingBs) }}</div></div>
       <div class="kpi"><div class="lbl">Egresos de {{ nombreMes(mesAct) }}</div><div class="val" style="color: var(--oro)">{{ usd(delMes.egUSD) }}</div><div class="sub">{{ bs(delMes.egBs) }}</div></div>
       <div class="kpi"><div class="lbl">Préstamos activos</div><div class="val">{{ activos.length }}</div><div class="sub">{{ usd(porCobrar) }} por cobrar · {{ cuotasVencidasPrest }} cuota(s) vencida(s)</div></div>

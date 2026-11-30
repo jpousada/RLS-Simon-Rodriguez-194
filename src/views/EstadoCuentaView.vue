@@ -42,12 +42,12 @@ const prestamos = computed(() => db.prestamos.filter((p) => p.miembroId === sel.
       <div class="kpi"><div class="lbl">Por verificar</div><div class="val">{{ usd(cuotas.pendientesVerif) }}</div><div class="sub">pagos de cuota en revisión</div></div>
     </div>
 
-    <h3>Cuotas mensuales</h3>
+    <h3>Capitaciones mensuales</h3>
     <div class="tabla-wrap"><table>
       <thead><tr><th>Mes</th><th>Vence</th><th class="n">Cuota</th><th class="n">Pagado</th><th class="n">Pendiente</th><th>Estado</th></tr></thead>
       <tbody>
         <tr v-for="x in [...cuotas.meses].reverse()" :key="x.mes">
-          <td style="text-transform: capitalize">{{ nombreMes(x.mes) }}</td><td>{{ fecha(x.vence) }}</td>
+          <td style="text-transform: capitalize">{{ x.mes === 'anterior' ? 'Periodos anteriores' : nombreMes(x.mes) }}<div v-if="x.nota" class="muted">{{ x.nota }}</div></td><td>{{ x.mes === 'anterior' ? '—' : fecha(x.vence) }}</td>
           <td class="n">{{ usd(x.cuota) }}</td><td class="n">{{ usd(x.aplicado) }}</td><td class="n">{{ usd(x.cuota - x.aplicado) }}</td><td><Estado :v="x.estado" /></td>
         </tr>
       </tbody>

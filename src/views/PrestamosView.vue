@@ -67,7 +67,7 @@ function rechazar() {
 <template>
   <div class="acciones" style="margin-bottom: 12px">
     <h1 style="margin: 0">{{ esMiembro ? 'Mis préstamos' : 'Préstamos' }}</h1>
-    <button v-if="db.rol !== 'auditor'" class="btn der" @click="nueva">+ Solicitar préstamo</button>
+    <button class="btn der" @click="nueva">+ Solicitar préstamo</button>
   </div>
 
   <div v-if="!esMiembro" class="grid g3" style="margin-bottom: 16px">

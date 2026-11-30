@@ -6,13 +6,35 @@ import { cargarDemo } from '../utils/demo'
 
 const db = useDb()
 const router = useRouter()
-const primeraVez = computed(() => db.usuarios.length === 0)
+const primeraVez = computed(() => !db.modoServidor && db.usuarios.length === 0)
+const info = ref('')
 const usuario = ref('')
 const clave = ref('')
 const clave2 = ref('')
 const nombre = ref('')
 const error = ref('')
 const cargando = ref(false)
+const modo = ref('entrar') // entrar | registro
+const reg = ref({ cedula: '', correo: '', clave: '', clave2: '' })
+const logo = ref(true)
+const logoUrl = import.meta.env.BASE_URL + "logo-logia.jpg" // archivo en public/
+
+async function registrarse() {
+  error.value = ''
+  if (reg.value.clave !== reg.value.clave2) return (error.value = 'Las contraseñas no coinciden')
+  try {
+    const r = await db.registrarse(reg.value)
+    if (r === 'confirmar') {
+      info.value = 'Le enviamos un correo para confirmar su cuenta. Ábralo, pulse el enlace y luego vuelva aquí para entrar.'
+      modo.value = 'entrar'
+      usuario.value = reg.value.correo
+      return
+    }
+    router.push('/')
+  } catch (e) {
+    error.value = e.message
+  }
+}
 
 async function entrar() {
   error.value = ''
@@ -50,18 +72,35 @@ async function demo() {
   <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: linear-gradient(160deg, #1f3a5f, #2c5282)">
     <div class="card" style="width: 100%; max-width: 400px; margin: 0">
       <div style="text-align: center; margin-bottom: 16px">
-        <div style="font-size: 2rem; color: var(--oro)">⚖</div>
+        <img v-if="logo" :src="logoUrl" alt="" style="width: 84px; height: 84px; object-fit: contain" @error="logo = false" />
+        <div v-else style="font-size: 2rem; color: var(--oro)">⚖</div>
         <h1 style="margin: 4px 0">Tesorería</h1>
         <div class="muted">R∴L∴S∴ Simón Rodríguez N.º 194</div>
       </div>
 
       <div v-if="error" class="aviso error">{{ error }}</div>
+      <div v-if="info" class="aviso ok">{{ info }}</div>
 
-      <form v-if="!primeraVez" class="grid" @submit.prevent="entrar">
-        <label>Usuario <input v-model="usuario" autocomplete="username" required /></label>
-        <label>Contraseña <input v-model="clave" type="password" autocomplete="current-password" required /></label>
-        <button class="btn">Entrar</button>
-      </form>
+      <template v-if="!primeraVez">
+        <div class="tabs" style="margin-bottom: 12px">
+          <button class="tab" :class="{ activo: modo === 'entrar' }" @click="modo = 'entrar'; error = ''">Entrar</button>
+          <button class="tab" :class="{ activo: modo === 'registro' }" @click="modo = 'registro'; error = ''">Primer ingreso</button>
+        </div>
+        <form v-if="modo === 'entrar'" class="grid" @submit.prevent="entrar">
+          <label>{{ db.modoServidor ? 'Correo' : 'Cédula, correo o usuario' }} <input v-model="usuario" :type="db.modoServidor ? 'email' : 'text'" autocomplete="username" required /></label>
+          <label>Contraseña <input v-model="clave" type="password" autocomplete="current-password" required /></label>
+          <button class="btn">Entrar</button>
+          <p v-if="db.modoServidor" class="muted" style="margin: 0">¿Primera vez? Use la pestaña «Primer ingreso».</p>
+        </form>
+        <form v-else class="grid" @submit.prevent="registrarse">
+          <p class="muted" style="margin: 0">Solo para miembros del Taller (y para el Tesorero y el Venerable Maestro la primera vez). Escriba la cédula y el correo que tiene registrados el Tesorero y elija su contraseña.</p>
+          <label>Cédula <input v-model="reg.cedula" inputmode="numeric" required placeholder="Ej.: 12345678" /></label>
+          <label>Correo <input v-model="reg.correo" type="email" required /></label>
+          <label>Contraseña (mínimo 6 caracteres) <input v-model="reg.clave" type="password" autocomplete="new-password" required /></label>
+          <label>Repetir contraseña <input v-model="reg.clave2" type="password" autocomplete="new-password" required /></label>
+          <button class="btn">Crear mi acceso</button>
+        </form>
+      </template>
 
       <template v-else>
         <div class="aviso info">Primera vez: cree la cuenta del Tesorero, o pruebe la aplicación con datos de ejemplo.</div>
@@ -74,7 +113,7 @@ async function demo() {
         </form>
         <div style="text-align: center; margin: 14px 0 6px" class="muted">o</div>
         <button class="btn sec" style="width: 100%" :disabled="cargando" @click="demo">Probar con datos de ejemplo</button>
-        <p class="muted" style="margin-top: 8px">Usuarios de ejemplo: <b>tesorero</b>, <b>auditor</b> y <b>jperez</b> (miembro), todos con contraseña <b>1234</b>. Puede borrarlos luego desde Configuración.</p>
+        <p class="muted" style="margin-top: 8px">Usuarios de ejemplo: <b>tesorero</b>, <b>venerable</b> y <b>jperez</b> (miembro), todos con contraseña <b>1234</b>. Para cargar los datos reales, entre como Tesorero y use Configuración → Importar desde Excel.</p>
       </template>
     </div>
   </div>

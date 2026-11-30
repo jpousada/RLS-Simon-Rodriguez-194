@@ -2,13 +2,23 @@
 // Versión 1: guarda todo en el navegador (localStorage). Para varios usuarios
 // en distintos dispositivos se debe conectar a un servidor (ver README).
 import { defineStore } from 'pinia'
-import { hoy, uid, round2, mes, addDays, addMonths, finDeMes } from '../utils/format'
+import { hoy, uid, round2, mes, addDays, addMonths, finDeMes, normCedula, normTexto } from '../utils/format'
+import { supabase, modoServidor, TABLAS, leerTabla, mensajeError } from '../lib/servidor'
+
+// Copia de lo último que se guardó en el servidor (para enviar solo los cambios)
+const ultimoGuardado = {}
+let colaGuardado = Promise.resolve()
+const TRANSITORIOS = ['sesion', 'perfil', 'sync']
 
 const CLAVE = 'tesoreria-srod194-v1'
 
+// Datos iniciales tomados del Excel «Contabilidad SR194» (src/data/datos-logia.json).
+// Si el archivo no existe, la app arranca vacía y se puede importar desde Configuración.
+const DATOS_INICIALES = Object.values(import.meta.glob('../data/datos-logia.json', { eager: true, import: 'default' }))[0] || null
+
 export const CONCEPTOS = {
-  cuota: 'Cuota mensual',
-  capitacion: 'Capitación',
+  cuota: 'Capitación mensual',
+  capitacion: 'Capitación extraordinaria',
   prestamo: 'Pago de préstamo',
   donacion: 'Donación',
   otro: 'Otro',
@@ -20,16 +30,24 @@ export const METODOS = {
   zelle: 'Zelle',
   otro: 'Otro',
 }
+// Mismas secciones que la hoja «Resumen egresos» del Excel
 export const CAT_EGRESO = {
-  alquiler: 'Alquiler',
-  servicios: 'Servicios',
-  beneficencia: 'Beneficencia',
-  eventos: 'Eventos',
-  capitacion: 'Capitación a la institución',
+  glrv: 'Obligaciones ante la GLRV (capitación, socorro mutuo, don gratuito, CMI)',
+  condominio: 'Condominio',
+  gastos: 'Gastos del Taller (requerimientos, ágapes, derechos)',
+  filantropia: 'Filantropía',
+  ayudas: 'Ayudas y socorros',
+  hospitalia: 'Pagos a la Hospitalía',
+  damas: 'Pagos al Comité de Damas',
+  divisas: 'Venta de dólares en efectivo',
   prestamo: 'Desembolso de préstamo',
   otros: 'Otros',
 }
+// Categorías de versiones anteriores (solo para mostrar datos viejos)
+const CAT_EGRESO_VIEJAS = { alquiler: 'Alquiler', servicios: 'Servicios', beneficencia: 'Filantropía', eventos: 'Eventos', capitacion: 'Obligaciones ante la GLRV' }
+export const nombreCatEgreso = (k) => CAT_EGRESO[k] || CAT_EGRESO_VIEJAS[k] || k
 export const CAT_INGRESO = {
+  divisas: 'Venta de dólares (Bs recibidos)',
   donacion: 'Donación',
   evento: 'Evento / actividad',
   tronco: 'Tronco de beneficencia',
@@ -43,7 +61,9 @@ export const BANCOS = [
   'Zelle / banco en EE. UU.', 'Efectivo', 'Otro',
 ]
 export const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' }
-export const ROLES = { tesorero: 'Tesorero (administrador)', miembro: 'Miembro', auditor: 'Auditor (solo lectura)' }
+export const ROLES = { tesorero: 'Tesorero', venerable: 'Venerable Maestro', miembro: 'Miembro' }
+
+export { normCedula, normTexto } from '../utils/format'
 
 async function hash(texto) {
   try {
@@ -64,7 +84,7 @@ function estadoInicial() {
       oriente: 'Or∴ de Caracas',
       tesorero: '',
       venerable: '',
-      cuotaGeneral: 10,
+      cuotaGeneral: 15,
       diaVencimiento: 10,
       inicioCobro: mes(hoy()) ,
     },
@@ -92,21 +112,31 @@ function cargar() {
   return estadoInicial()
 }
 
+function fotoDe(lista, clave = 'id') {
+  return new Map(lista.map((x) => [x[clave], JSON.stringify(x)]))
+}
+
 export const useDb = defineStore('db', {
-  state: () => ({ ...cargar(), sesion: null }),
+  // En modo servidor el estado arranca vacío y se llena al iniciar sesión
+  state: () => ({ ...(modoServidor ? estadoInicial() : cargar()), sesion: null, perfil: null, sync: { guardando: false, error: '' } }),
 
   getters: {
     usuario(s) {
+      if (modoServidor) return s.perfil ? { id: s.perfil.user_id, usuario: s.perfil.correo, nombre: s.perfil.nombre, rol: s.perfil.rol, miembroId: s.perfil.miembro_id } : null
       return s.usuarios.find((u) => u.id === s.sesion) || null
+    },
+    modoServidor() {
+      return modoServidor
     },
     rol() {
       return this.usuario?.rol || null
     },
+    // Tesorero y Venerable Maestro tienen acceso completo
     esTesorero() {
-      return this.rol === 'tesorero'
+      return this.rol === 'tesorero' || this.rol === 'venerable'
     },
     puedeVer() {
-      return this.rol === 'tesorero' || this.rol === 'auditor'
+      return this.esTesorero
     },
     miembroActual() {
       return this.miembros.find((m) => m.id === this.usuario?.miembroId) || null
@@ -121,7 +151,9 @@ export const useDb = defineStore('db', {
 
   actions: {
     guardar() {
-      const { sesion, ...datos } = this.$state
+      if (modoServidor) return this.sincronizar()
+      const datos = { ...this.$state }
+      for (const k of TRANSITORIOS) delete datos[k]
       try {
         localStorage.setItem(CLAVE, JSON.stringify(datos))
       } catch (e) {
@@ -129,6 +161,126 @@ export const useDb = defineStore('db', {
         throw e
       }
     },
+    // ---------- Servidor (Supabase) ----------
+    // Envía al servidor solo lo que cambió desde el último guardado. Las reglas del
+    // servidor (RLS) deciden qué puede escribir cada usuario.
+    sincronizar() {
+      colaGuardado = colaGuardado.then(() => this._enviarCambios()).catch((e) => {
+        this.sync.error = 'No se pudo guardar en el servidor: ' + mensajeError(e) + ' Recargue la página para ver los datos actuales.'
+      })
+      return colaGuardado
+    },
+    async _enviarCambios() {
+      if (!this.perfil) return
+      this.sync.guardando = true
+      try {
+        for (const [col, def] of Object.entries(TABLAS)) {
+          const clave = def.clave || 'id'
+          const antes = ultimoGuardado[col] || new Map()
+          const ahora = fotoDe(this[col], clave)
+          const fila = (x) => ({ id: x[clave], data: x, ...(def.miembro ? { miembro_id: x.miembroId } : {}) })
+          const nuevos = this[col].filter((x) => !antes.has(x[clave]))
+          const cambiados = def.soloAgregar ? [] : this[col].filter((x) => antes.has(x[clave]) && antes.get(x[clave]) !== ahora.get(x[clave]))
+          const borrados = def.soloAgregar ? [] : [...antes.keys()].filter((k) => !ahora.has(k))
+          for (let i = 0; i < nuevos.length; i += 300) {
+            const { error } = await supabase.from(def.tabla).insert(nuevos.slice(i, i + 300).map(fila))
+            if (error) throw error
+          }
+          for (const x of cambiados) {
+            const { error } = await supabase.from(def.tabla).update(fila(x)).eq('id', x[clave])
+            if (error) throw error
+          }
+          for (let i = 0; i < borrados.length; i += 200) {
+            const { error } = await supabase.from(def.tabla).delete().in('id', borrados.slice(i, i + 200))
+            if (error) throw error
+          }
+          ultimoGuardado[col] = ahora
+        }
+        if (this.esTesorero) {
+          const ajustes = JSON.stringify({ config: this.config, meses: this.mesesCerrados })
+          if (ajustes !== ultimoGuardado.ajustes) {
+            const { error } = await supabase.from('ajustes').upsert([{ id: 'config', data: this.config }, { id: 'meses', data: { lista: this.mesesCerrados } }])
+            if (error) throw error
+            ultimoGuardado.ajustes = ajustes
+          }
+        }
+        this.sync.error = ''
+      } finally {
+        this.sync.guardando = false
+      }
+    },
+    async cargarDelServidor() {
+      const datos = {}
+      for (const [col, def] of Object.entries(TABLAS)) {
+        if (col === 'auditoria' && !this.esTesorero) { datos[col] = []; continue }
+        if ((col === 'ingresos' || col === 'egresos') && !this.esTesorero) { datos[col] = []; continue }
+        datos[col] = (await leerTabla(def.tabla)).map((f) => f.data)
+      }
+      const aj = Object.fromEntries((await leerTabla('ajustes')).map((f) => [f.id, f.data]))
+      datos.auditoria.sort((a, b) => b.fecha.localeCompare(a.fecha))
+      const base = estadoInicial()
+      this.$patch((st) => {
+        Object.assign(st, datos)
+        st.config = { ...base.config, ...(aj.config || {}) }
+        st.mesesCerrados = aj.meses?.lista || []
+        st.usuarios = []
+      })
+      if (!datos.cuentas.length) this.cuentas = base.cuentas
+      for (const [col, def] of Object.entries(TABLAS)) ultimoGuardado[col] = fotoDe(datos[col], def.clave || 'id')
+      ultimoGuardado.ajustes = JSON.stringify({ config: this.config, meses: this.mesesCerrados })
+      if (this.esTesorero) {
+        const { data } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre')
+        this.usuarios = (data || []).map((p) => ({ id: p.user_id, usuario: p.correo, nombre: p.nombre, rol: p.rol, miembroId: p.miembro_id, activo: true }))
+      }
+    },
+    // Al abrir la app: recupera la sesión guardada por Supabase
+    async iniciar() {
+      if (!modoServidor) return
+      const { data } = await supabase.auth.getSession()
+      if (data?.session) {
+        try { await this._abrirSesion(data.session.user.id) } catch { await this.salir() }
+      }
+    },
+    async _abrirSesion(userId) {
+      const { data: perfil, error } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre').eq('user_id', userId).maybeSingle()
+      if (error) throw error
+      if (!perfil) throw new Error('Su cuenta no tiene permisos asignados. Comuníquese con el Tesorero.')
+      this.perfil = perfil
+      await this.cargarDelServidor()
+      if (perfil.rol === 'miembro' && !this.miembroActual) {
+        await this.salir()
+        throw new Error('Su acceso no está habilitado. Comuníquese con el Tesorero.')
+      }
+      // Primera vez: si la base está vacía y hay datos del Excel incluidos, se suben
+      if (this.esTesorero && !this.miembros.length && DATOS_INICIALES) {
+        this.aplicarImportacion(structuredClone(DATOS_INICIALES))
+        await this.guardar()
+      }
+    },
+    async cambiarRol(userId, rol) {
+      const { error } = await supabase.from('perfiles').update({ rol }).eq('user_id', userId)
+      if (error) throw new Error(mensajeError(error))
+      const u = this.usuarios.find((x) => x.id === userId)
+      if (u) u.rol = rol
+      this.commit('Cambiar rol', `${u?.usuario}: ${rol}`)
+    },
+    async listaAdmin() {
+      const { data, error } = await supabase.from('lista_admin').select('correo, rol').order('correo')
+      if (error) throw new Error(mensajeError(error))
+      return data
+    },
+    async agregarAdmin(correo, rol) {
+      correo = correo.trim().toLowerCase()
+      const { error } = await supabase.from('lista_admin').upsert({ correo, rol })
+      if (error) throw new Error(mensajeError(error))
+      this.commit('Autorizar administrador', `${correo} (${rol})`)
+    },
+    async quitarAdmin(correo) {
+      const { error } = await supabase.from('lista_admin').delete().eq('correo', correo)
+      if (error) throw new Error(mensajeError(error))
+      this.commit('Quitar administrador', correo)
+    },
+
     log(accion, detalle = '') {
       this.auditoria.unshift({ id: uid(), fecha: new Date().toISOString(), usuario: this.usuario?.usuario || 'sistema', accion, detalle })
       if (this.auditoria.length > 3000) this.auditoria.length = 3000
@@ -146,6 +298,7 @@ export const useDb = defineStore('db', {
       usuario = usuario.trim().toLowerCase()
       if (!usuario || !clave) throw new Error('Usuario y contraseña son obligatorios')
       if (this.usuarios.some((u) => u.usuario === usuario)) throw new Error('Ese nombre de usuario ya existe')
+      if (miembroId && this.usuarios.some((u) => u.miembroId === miembroId)) throw new Error('Ese miembro ya tiene un acceso creado')
       const u = { id: uid(), usuario, nombre, rol, miembroId, claveHash: await hash(clave), activo: true }
       this.usuarios.push(u)
       this.commit('Crear usuario', `${usuario} (${ROLES[rol]})`)
@@ -156,21 +309,89 @@ export const useDb = defineStore('db', {
       u.claveHash = await hash(clave)
       this.commit('Cambiar contraseña', u.usuario)
     },
+    // Busca el usuario por nombre de usuario, cédula o correo del miembro vinculado
+    buscarUsuario(identificador) {
+      const id = identificador.trim().toLowerCase()
+      const ced = normCedula(identificador)
+      return this.usuarios.find((x) => {
+        if (!x.activo) return false
+        if (x.usuario === id) return true
+        const m = this.miembros.find((mm) => mm.id === x.miembroId)
+        return m && ((ced && normCedula(m.cedula) === ced) || (m.correo && m.correo.trim().toLowerCase() === id))
+      })
+    },
+    // Lista blanca: solo miembros del Taller activos y habilitados pueden entrar
+    enListaBlanca(miembroId) {
+      const m = this.miembros.find((x) => x.id === miembroId)
+      return !!m && m.activo !== false && m.habilitado !== false
+    },
     async entrar(usuario, clave) {
-      const u = this.usuarios.find((x) => x.usuario === usuario.trim().toLowerCase() && x.activo)
+      if (modoServidor) {
+        const { data, error } = await supabase.auth.signInWithPassword({ email: usuario.trim().toLowerCase(), password: clave })
+        if (error) throw new Error(mensajeError(error))
+        try {
+          await this._abrirSesion(data.user.id)
+        } catch (e) {
+          await supabase.auth.signOut()
+          this.perfil = null
+          throw new Error(mensajeError(e))
+        }
+        this.log('Inicio de sesión')
+        this.guardar()
+        return
+      }
+      const u = this.buscarUsuario(usuario)
       if (!u || u.claveHash !== (await hash(clave))) throw new Error('Usuario o contraseña incorrectos')
+      if (u.rol === 'miembro' && !this.enListaBlanca(u.miembroId)) throw new Error('Su acceso no está habilitado. Comuníquese con el Tesorero.')
       this.sesion = u.id
       sessionStorage.setItem(CLAVE + '-sesion', u.id)
       this.log('Inicio de sesión')
       this.guardar()
     },
     restaurarSesion() {
+      if (modoServidor) return
       try {
         const id = sessionStorage.getItem(CLAVE + '-sesion')
         if (id && this.usuarios.some((u) => u.id === id)) this.sesion = id
       } catch { /* nada */ }
     },
-    salir() {
+    // Primer ingreso de un miembro: debe coincidir cédula + correo con la lista del Taller
+    async registrarse({ cedula, correo, clave }) {
+      const ced = normCedula(cedula)
+      const mail = (correo || '').trim().toLowerCase()
+      if (!ced || !mail) throw new Error('Indique su cédula y su correo')
+      if (!clave || clave.length < 6) throw new Error('La contraseña debe tener al menos 6 caracteres')
+      if (modoServidor) {
+        const { data: ok, error } = await supabase.rpc('puede_registrarse', { p_cedula: ced, p_correo: mail })
+        if (error) throw new Error(mensajeError(error))
+        if (!ok) throw new Error('Sus datos no aparecen en la lista de miembros del Taller. Verifique cédula y correo, o pida al Tesorero que lo agregue.')
+        const r = await supabase.auth.signUp({ email: mail, password: clave, options: { data: { cedula: ced } } })
+        if (r.error) throw new Error(mensajeError(r.error))
+        if (!r.data.session) return 'confirmar'
+        await this._abrirSesion(r.data.user.id)
+        this.log('Primer ingreso')
+        this.guardar()
+        return 'listo'
+      }
+      const m = this.miembros.find((x) => normCedula(x.cedula) === ced)
+      if (!m || !m.correo || m.correo.trim().toLowerCase() !== mail || !this.enListaBlanca(m.id)) {
+        this.log('Registro rechazado', `cédula ${ced}`)
+        this.guardar()
+        throw new Error('Sus datos no aparecen en la lista de miembros del Taller. Verifique cédula y correo, o pida al Tesorero que lo agregue.')
+      }
+      if (this.usuarios.some((u) => u.miembroId === m.id)) throw new Error('Ya existe un acceso para este miembro. Use «Entrar» con su cédula o correo.')
+      await this.crearUsuario({ usuario: ced.toLowerCase(), clave, rol: 'miembro', miembroId: m.id, nombre: m.nombre })
+      await this.entrar(ced, clave)
+    },
+    async salir() {
+      if (modoServidor) {
+        await supabase.auth.signOut()
+        this.perfil = null
+        const base = estadoInicial()
+        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios']) st[k] = [] ; st.cuentas = base.cuentas })
+        for (const k in ultimoGuardado) delete ultimoGuardado[k]
+        return
+      }
       this.sesion = null
       try { sessionStorage.removeItem(CLAVE + '-sesion') } catch { /* nada */ }
     },
@@ -198,6 +419,18 @@ export const useDb = defineStore('db', {
         this.commit('Agregar miembro', m.nombre)
       }
       return m
+    },
+    // Carga masiva de correos: [{ cedula, correo }]
+    asignarCorreos(lista) {
+      let n = 0
+      for (const { cedula, correo } of lista) {
+        const m = this.miembros.find((x) => normCedula(x.cedula) === normCedula(cedula))
+        if (!m) continue
+        m.correo = correo.trim().toLowerCase()
+        n++
+      }
+      this.commit('Carga masiva de correos', `${n} miembros`)
+      return n
     },
     nombreMiembro(id) {
       return this.miembros.find((m) => m.id === id)?.nombre || '—'
@@ -319,7 +552,7 @@ export const useDb = defineStore('db', {
         creadoEn: new Date().toISOString(),
       }
       this.egresos.push(eg)
-      this.commit('Registrar egreso', `${CAT_EGRESO[e.categoria]} · ${eg.monto} ${eg.moneda} · ${e.beneficiario || ''}`)
+      this.commit('Registrar egreso', `${nombreCatEgreso(e.categoria)} · ${eg.monto} ${eg.moneda} · ${e.beneficiario || ''}`)
       return eg
     },
     aprobarEgreso(id) {
@@ -352,22 +585,23 @@ export const useDb = defineStore('db', {
       const enRango = (f) => f >= desde && f <= hasta
       const ent = [
         ...this.pagos.filter((p) => p.estado === 'verificado' && enRango(p.fecha)).map((p) => ({
-          tipo: 'ingreso', origen: 'pago', id: p.id, fecha: p.fecha, cuentaId: p.cuentaId,
-          descripcion: `${CONCEPTOS[p.concepto]} – ${this.nombreMiembro(p.miembroId)}`, categoria: CONCEPTOS[p.concepto],
+          tipo: 'ingreso', origen: 'pago', id: p.id, orden: p.orden ?? 1e9, creadoEn: p.creadoEn || '', fecha: p.fecha, cuentaId: p.cuentaId,
+          descripcion: p.importado && p.nota ? p.nota : `${CONCEPTOS[p.concepto]} – ${this.nombreMiembro(p.miembroId)}${p.nota ? ' (' + p.nota + ')' : ''}`, categoria: CONCEPTOS[p.concepto],
+          forma: p.forma || `${METODOS[p.metodo] || ''} - ${p.bancoOrigen || ''}`, concepto: p.concepto, miembroId: p.miembroId,
           banco: p.bancoOrigen, referencia: p.referencia, moneda: p.moneda, monto: p.monto, tasa: p.tasa, montoUSD: p.montoUSD, montoBs: p.montoBs,
         })),
         ...this.ingresos.filter((i) => enRango(i.fecha)).map((i) => ({
-          tipo: 'ingreso', origen: 'ingreso', id: i.id, fecha: i.fecha, cuentaId: i.cuentaId,
-          descripcion: i.descripcion || CAT_INGRESO[i.categoria], categoria: CAT_INGRESO[i.categoria],
+          tipo: 'ingreso', origen: 'ingreso', id: i.id, saldoInicial: !!i.saldoInicial, orden: i.orden ?? 1e9, creadoEn: i.creadoEn || '', fecha: i.fecha, cuentaId: i.cuentaId,
+          descripcion: i.descripcion || CAT_INGRESO[i.categoria], categoria: CAT_INGRESO[i.categoria], catKey: i.categoria, forma: i.forma || this.nombreCuenta(i.cuentaId),
           banco: '', referencia: i.referencia || '', moneda: i.moneda, monto: i.monto, tasa: i.tasa, montoUSD: i.montoUSD, montoBs: i.montoBs,
         })),
         ...this.egresos.filter((e) => e.estado === 'aprobado' && enRango(e.fecha)).map((e) => ({
-          tipo: 'egreso', origen: 'egreso', id: e.id, fecha: e.fecha, cuentaId: e.cuentaId,
-          descripcion: `${e.beneficiario ? e.beneficiario + ' – ' : ''}${e.descripcion || ''}`, categoria: CAT_EGRESO[e.categoria],
+          tipo: 'egreso', origen: 'egreso', id: e.id, saldoInicial: !!e.saldoInicial, orden: e.orden ?? 1e9, creadoEn: e.creadoEn || '', fecha: e.fecha, cuentaId: e.cuentaId,
+          descripcion: `${e.beneficiario ? e.beneficiario + ' – ' : ''}${e.descripcion || ''}`, categoria: nombreCatEgreso(e.categoria), catKey: e.categoria, forma: e.forma || this.nombreCuenta(e.cuentaId),
           banco: '', referencia: e.referencia || '', moneda: e.moneda, monto: e.monto, tasa: e.tasa, montoUSD: e.montoUSD, montoBs: e.montoBs,
         })),
       ]
-      return ent.sort((a, b) => a.fecha.localeCompare(b.fecha))
+      return ent.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.orden - b.orden || a.creadoEn.localeCompare(b.creadoEn))
     },
     saldoCuenta(cuentaId, hasta = '9999-99-99') {
       const c = this.cuentas.find((x) => x.id === cuentaId)
@@ -382,6 +616,7 @@ export const useDb = defineStore('db', {
     totales(desde, hasta) {
       const t = { ingUSD: 0, ingBs: 0, egUSD: 0, egBs: 0 }
       for (const m of this.movimientos(desde, hasta)) {
+        if (m.saldoInicial) continue // el saldo inicial no es ingreso ni egreso del periodo
         if (m.tipo === 'ingreso') { t.ingUSD += m.montoUSD; t.ingBs += m.montoBs } else { t.egUSD += m.montoUSD; t.egBs += m.montoBs }
       }
       for (const k in t) t[k] = round2(t[k])
@@ -390,37 +625,128 @@ export const useDb = defineStore('db', {
       return t
     },
     // Saldo total expresado en USD con la tasa de cada movimiento (referencial)
+    // Capital actual: dólares en efectivo + bolívares convertidos a la tasa más reciente
     saldoTotalUSD(hasta) {
-      const t = this.totales('0000-00-00', hasta || '9999-99-99')
-      return t.netoUSD
+      const tasa = this.tasasOrdenadas[0]?.valor || 1
+      return round2(this.cuentas.reduce((s, c) => {
+        const v = this.saldoCuenta(c.id, hasta)
+        return s + (c.moneda === 'USD' ? v : v / tasa)
+      }, 0))
     },
 
     // ---------- Cuotas ordinarias ----------
     // Reparte lo pagado (verificado) en cuotas, mes a mes desde el inicio del cobro
+    // Estado de capitaciones mes a mes.
+    // Si el miembro viene del Excel, cada mes parte de lo que dice la hoja «Membresía»
+    // (historial) y solo los pagos posteriores a la importación se reparten en lo pendiente.
     estadoCuotas(miembroId, alDia = hoy()) {
       const m = this.miembros.find((x) => x.id === miembroId)
-      if (!m) return { meses: [], deuda: 0, pagado: 0, atrasados: 0, aFavor: 0 }
+      if (!m) return { meses: [], deuda: 0, pagado: 0, atrasados: 0, aFavor: 0, pendientesVerif: 0, cuota: 0 }
       const cuota = this.cuotaDe(m)
+      const hist = m.historial || {}
+      const tieneHist = Object.keys(hist).length > 0
       let inicio = this.config.inicioCobro
       if (m.fechaIngreso && mes(m.fechaIngreso) > inicio) inicio = mes(m.fechaIngreso)
       const mesActual = mes(alDia)
-      const pagado = round2(this.pagos.filter((p) => p.miembroId === miembroId && p.concepto === 'cuota' && p.estado === 'verificado').reduce((s, p) => s + p.montoUSD, 0))
-      const pendientesVerif = round2(this.pagos.filter((p) => p.miembroId === miembroId && p.concepto === 'cuota' && p.estado === 'pendiente').reduce((s, p) => s + p.montoUSD, 0))
-      let restante = pagado
-      const meses = []
+      const dia = String(Math.min(this.config.diaVencimiento, 28)).padStart(2, '0')
+      const items = []
+      if (Number(m.deudaAnterior) > 0) items.push({ mes: 'anterior', cuota: Number(m.deudaAnterior), aplicado: 0, vence: '0000-00-00' })
+      const ultimoHist = Object.keys(hist).sort().pop() || ''
+      const fin = ultimoHist > mesActual ? ultimoHist : mesActual
       let ym = inicio
       let guard = 0
-      while (ym <= mesActual && guard++ < 600) {
-        const aplicado = round2(Math.min(cuota, restante))
-        restante = round2(restante - aplicado)
-        const vence = `${ym}-${String(Math.min(this.config.diaVencimiento, 28)).padStart(2, '0')}`
-        let estado = 'pagado'
-        if (aplicado < cuota) estado = alDia > vence ? 'atrasado' : 'pendiente'
-        meses.push({ mes: ym, cuota, aplicado, vence, estado })
+      while (ym <= fin && guard++ < 600) {
+        const h = hist[ym]
+        // Meses que el Excel deja en blanco (antes del ingreso o después de un retiro) no generan deuda
+        const sinCargo = !h && ((tieneHist && ym <= ultimoHist) || m.activo === false)
+        if (!sinCargo && (ym <= mesActual || h)) {
+          let base = 0
+          if (h) base = h.exento ? cuota : Math.max(0, round2(cuota - Number(h.debe || 0)))
+          items.push({ mes: ym, cuota: h?.exento ? base : cuota, aplicado: base, vence: `${ym}-${dia}`, nota: h?.nota })
+        }
         ym = addMonths(ym + '-01', 1).slice(0, 7)
       }
-      const deuda = round2(meses.reduce((s, x) => s + (x.cuota - x.aplicado), 0))
-      return { meses, cuota, pagado, pendientesVerif, deuda, atrasados: meses.filter((x) => x.estado === 'atrasado').length, aFavor: restante }
+      const cuenta = (p) => p.miembroId === miembroId && p.concepto === 'cuota' && !(tieneHist && p.importado)
+      const pagado = round2(this.pagos.filter((p) => cuenta(p) && p.estado === 'verificado').reduce((s, p) => s + p.montoUSD, 0))
+      const pendientesVerif = round2(this.pagos.filter((p) => cuenta(p) && p.estado === 'pendiente').reduce((s, p) => s + p.montoUSD, 0))
+      let restante = pagado
+      for (const it of items) {
+        const falta = round2(it.cuota - it.aplicado)
+        if (falta > 0 && restante > 0) {
+          const ap = Math.min(falta, restante)
+          it.aplicado = round2(it.aplicado + ap)
+          restante = round2(restante - ap)
+        }
+        it.estado = it.aplicado >= it.cuota ? 'pagado' : alDia > it.vence ? 'atrasado' : 'pendiente'
+      }
+      const vencidos = items.filter((x) => x.mes === 'anterior' || x.mes <= mesActual)
+      const deuda = round2(vencidos.reduce((s, x) => s + (x.cuota - x.aplicado), 0))
+      return { meses: items, cuota, pagado, pendientesVerif, deuda, atrasados: items.filter((x) => x.estado === 'atrasado').length, aFavor: restante }
+    },
+
+    // Carga automática de los datos del Excel la primera vez que se abre la app
+    precargar() {
+      if (modoServidor) return false
+      if (!DATOS_INICIALES || this.miembros.length || this.pagos.length || this.config.precargado) return false
+      this.aplicarImportacion(structuredClone(DATOS_INICIALES))
+      this.config = { ...this.config, precargado: true }
+      this.guardar()
+      return true
+    },
+    hayDatosIniciales() {
+      return !!DATOS_INICIALES
+    },
+    recargarDatosIniciales() {
+      if (!DATOS_INICIALES) throw new Error('No hay archivo de datos iniciales')
+      this.aplicarImportacion(structuredClone(DATOS_INICIALES))
+    },
+
+    // ---------- Importación desde el Excel de contabilidad ----------
+    aplicarImportacion(plan) {
+      const cuentaBs = { id: 'banco-bs', nombre: 'Cuenta bancaria de la Logia (Bs)', banco: 'Banco', moneda: 'Bs' }
+      const cuentaUsd = { id: 'caja-usd', nombre: 'Efectivo en dólares', banco: 'Efectivo', moneda: 'USD' }
+      const cuentaDe = (moneda) => (moneda === 'USD' ? cuentaUsd.id : cuentaBs.id)
+      const yo = this.usuario?.usuario || 'importación'
+      const ahora = new Date().toISOString()
+      // Conserva los usuarios (Tesorero, Venerable) y reemplaza los datos contables
+      // Si el miembro ya existía (misma cédula o nombre) conserva su identificador,
+      // así los accesos ya creados siguen apuntando a la misma persona
+      const previos = this.miembros
+      const cambio = {}
+      for (const m of plan.miembros) {
+        const viejo = previos.find((x) => (m.cedula && normCedula(x.cedula) === m.cedula) || normTexto(x.nombre) === normTexto(m.nombre))
+        if (viejo) {
+          cambio[m.id] = viejo.id
+          m.id = viejo.id
+          if (!m.correo && viejo.correo) m.correo = viejo.correo
+          if (viejo.habilitado === false) m.habilitado = false
+        }
+      }
+      for (const p of plan.pagos) if (cambio[p.miembroId]) p.miembroId = cambio[p.miembroId]
+      const usuariosPrevios = this.usuarios
+      this.miembros = plan.miembros
+      this.usuarios = usuariosPrevios.filter((u) => !u.miembroId || plan.miembros.some((m) => m.id === u.miembroId))
+      this.cuentas = [cuentaBs, cuentaUsd]
+      this.tasas = plan.tasas
+      this.pagos = plan.pagos.map((p) => ({ ...p, cuentaId: cuentaDe(p.moneda), estado: 'verificado', importado: true, creadoPor: yo, creadoEn: ahora, verificadoPor: 'Excel' }))
+      this.ingresos = plan.ingresos.map((i) => ({ ...i, cuentaId: cuentaDe(i.moneda), creadoPor: yo, creadoEn: ahora, importado: true }))
+      this.egresos = plan.egresos.map((e) => ({ ...e, cuentaId: cuentaDe(e.moneda), estado: 'aprobado', aprobadoPor: 'Excel', creadoPor: yo, creadoEn: ahora, importado: true }))
+      this.prestamos = []
+      this.mesesCerrados = []
+      this.config = { ...this.config, cuotaGeneral: plan.cuota, inicioCobro: plan.inicioCobro, ultimaImportacion: ahora, corteExcel: plan.corte }
+      // Saldos iniciales para que los saldos finales coincidan con el Excel
+      for (const [moneda, saldoFinal] of [['Bs', plan.saldoFinalBs], ['USD', plan.saldoFinalUSD]]) {
+        if (saldoFinal == null) continue
+        const actual = this.saldoCuenta(cuentaDe(moneda))
+        const dif = round2(saldoFinal - actual)
+        if (Math.abs(dif) >= 0.01) {
+          const t = this.tasas[0]?.valor || 1
+          const reg = { id: uid(), fecha: plan.inicio, moneda, monto: Math.abs(dif), tasa: t, montoUSD: moneda === 'USD' ? Math.abs(dif) : round2(Math.abs(dif) / t), montoBs: moneda === 'Bs' ? Math.abs(dif) : round2(Math.abs(dif) * t), cuentaId: cuentaDe(moneda), creadoPor: yo, creadoEn: ahora, importado: true }
+          if (dif > 0) this.ingresos.push({ ...reg, saldoInicial: true, orden: 0, categoria: 'otros', descripcion: 'Saldo inicial recibido del periodo anterior' })
+          else this.egresos.push({ ...reg, saldoInicial: true, orden: 0, categoria: 'otros', descripcion: 'Ajuste de saldo inicial', beneficiario: '', estado: 'aprobado', aprobadoPor: 'Excel' })
+        }
+      }
+      this.commit('Importar Excel', `${plan.miembros.length} miembros, ${plan.pagos.length} pagos, ${plan.ingresos.length} otros ingresos, ${plan.egresos.length} egresos`)
     },
 
     // ---------- Préstamos ----------
@@ -519,13 +845,22 @@ export const useDb = defineStore('db', {
 
     // ---------- Respaldo ----------
     exportar() {
-      const { sesion, ...datos } = this.$state
+      const datos = { ...this.$state }
+      for (const k of TRANSITORIOS) delete datos[k]
       return JSON.stringify(datos, null, 1)
     },
     importar(texto) {
       const d = JSON.parse(texto)
       if (!d || !Array.isArray(d.miembros) || !Array.isArray(d.usuarios)) throw new Error('El archivo no es un respaldo válido')
       const sesion = this.sesion
+      for (const k of TRANSITORIOS) delete d[k]
+      if (modoServidor) {
+        // En el servidor los usuarios son las cuentas de Supabase: no se reemplazan
+        const { usuarios, ...resto } = d
+        this.$patch({ ...resto })
+        this.commit('Restaurar respaldo')
+        return
+      }
       this.$patch({ ...estadoInicial(), ...d })
       this.sesion = d.usuarios.some((u) => u.id === sesion) ? sesion : null
       this.commit('Restaurar respaldo')

@@ -32,7 +32,7 @@ a { color: var(--azul-2); }
 .hamb { display: none; background: none; border: 0; color: #fff; font-size: 1.4rem; cursor: pointer; }
 .tasa-chip { margin-left: auto; background: rgba(255,255,255,.14); padding: 6px 10px; border-radius: 20px; font-size: .85rem; cursor: pointer; white-space: nowrap; }
 .tasa-chip.falta { background: var(--oro); }
-.sidebar { background: #fff; border-right: 1px solid var(--borde); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; }
+.sidebar { background: #fff; border-right: 1px solid var(--borde); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; max-height: calc(100vh - 56px); position: sticky; top: 56px; }
 .quien { padding: 8px 10px 12px; border-bottom: 1px solid var(--borde); margin-bottom: 8px; }
 .quien .nombre { font-weight: 600; }
 .quien .rol { font-size: .8rem; color: var(--suave); }
@@ -142,3 +142,18 @@ tfoot td { font-weight: 700; background: #fafbfc; }
   tr { page-break-inside: avoid; }
   @page { margin: 14mm; }
 }
+
+/* Hojas del libro (como el Excel) */
+th.c, td.c { text-align: center; }
+table.libro td.desc { min-width: 260px; max-width: 460px; }
+table.libro th { white-space: nowrap; }
+.membresia td { white-space: nowrap; font-size: .8rem; padding: 5px 6px; }
+.membresia td.m-ok { color: var(--verde); font-weight: 600; }
+.membresia td.m-debe { background: var(--rojo-f); color: var(--rojo); font-weight: 700; }
+.membresia td.m-pend { background: var(--ambar-f); color: var(--ambar); }
+.membresia td.m-nota { color: var(--suave); font-style: italic; }
+.membresia tr.inactivo td { opacity: .65; }
+.logo-cab { height: 38px; width: 38px; object-fit: contain; background: #fff; border-radius: 50%; padding: 2px; }
+.nav-grupo { margin-top: 8px; padding: 9px 12px 4px; font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); background: none; border: 0; text-align: left; font: inherit; font-size: .75rem; cursor: pointer; display: flex; justify-content: space-between; }
+.nav.sub { padding: 6px 12px 6px 22px; font-size: .9rem; }
+@media print { @page { size: landscape; } }

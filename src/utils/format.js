@@ -142,3 +142,14 @@ export function aCSV(filas) {
   }
   return '﻿' + filas.map((f) => f.map(esc).join(';')).join('\r\n')
 }
+
+// Cédula sin puntos, comas, espacios ni prefijo V-/E- (ej.: "V-20.174.394" -> "20174394")
+export function normCedula(c) {
+  if (c == null) return ''
+  let s = String(c).toUpperCase().replace(/[\s.,\-]/g, '')
+  s = s.replace(/^[VE](?=\d)/, '')
+  return s
+}
+export function normTexto(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+}

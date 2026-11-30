@@ -2,34 +2,48 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDb, ROLES } from './stores/db'
-import { bs, fecha } from './utils/format'
+import { bs } from './utils/format'
+import { mesesDelLibro, etiquetaMes } from './utils/libro'
 
 const db = useDb()
 const route = useRoute()
 const router = useRouter()
 const menuAbierto = ref(false)
+const logo = ref(true)
+const logoUrl = import.meta.env.BASE_URL + 'logo-logia.jpg' // archivo en public/
+let abiertoGuardado = true
+try { abiertoGuardado = localStorage.getItem('menu-libro') !== '0' } catch { /* sin almacenamiento */ }
+const libroAbierto = ref(abiertoGuardado)
+watch(libroAbierto, (v) => { try { localStorage.setItem('menu-libro', v ? '1' : '0') } catch { /* nada */ } })
+// Una entrada por cada hoja del Excel: meses de contabilidad + Membresía + Resumen + Resumen egresos
+const hojas = computed(() => (db.esTesorero ? [
+  ...mesesDelLibro(db).map((ym) => ({ to: '/libro/' + ym, txt: 'Contabilidad ' + etiquetaMes(ym) })),
+  { to: '/libro/membresia', txt: 'Membresía' },
+  { to: '/libro/resumen', txt: 'Resumen' },
+  { to: '/libro/resumen-egresos', txt: 'Resumen egresos' },
+] : []))
 watch(() => route.fullPath, () => (menuAbierto.value = false))
 
 const enlaces = computed(() => {
   const r = db.rol
   const todos = [
-    { to: '/', txt: 'Inicio', roles: ['tesorero', 'auditor', 'miembro'] },
-    { to: '/pagos/nuevo', txt: 'Registrar pago', roles: ['tesorero', 'miembro'] },
-    { to: '/pagos', txt: r === 'miembro' ? 'Mis pagos' : 'Pagos', roles: ['tesorero', 'auditor', 'miembro'] },
-    { to: '/estado-cuenta', txt: 'Estado de cuenta', roles: ['tesorero', 'auditor', 'miembro'] },
-    { to: '/prestamos', txt: r === 'miembro' ? 'Mis préstamos' : 'Préstamos', roles: ['tesorero', 'auditor', 'miembro'] },
-    { to: '/caja', txt: 'Ingresos y egresos', roles: ['tesorero', 'auditor'] },
-    { to: '/tasas', txt: 'Tasa del día', roles: ['tesorero', 'auditor', 'miembro'] },
-    { to: '/miembros', txt: 'Miembros', roles: ['tesorero', 'auditor'] },
-    { to: '/reportes', txt: 'Reportes', roles: ['tesorero', 'auditor'] },
-    { to: '/auditoria', txt: 'Auditoría', roles: ['tesorero', 'auditor'] },
-    { to: '/configuracion', txt: 'Configuración', roles: ['tesorero'] },
+    { to: '/', txt: 'Inicio', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/pagos/nuevo', txt: 'Registrar pago', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/pagos', txt: r === 'miembro' ? 'Mis pagos' : 'Pagos', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/estado-cuenta', txt: 'Estado de cuenta', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/prestamos', txt: r === 'miembro' ? 'Mis préstamos' : 'Préstamos', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/caja', txt: 'Ingresos y egresos', roles: ['tesorero', 'venerable'] },
+    { to: '/tasas', txt: 'Tasa del día', roles: ['tesorero', 'venerable'] },
+    { to: '/miembros', txt: 'Miembros', roles: ['tesorero', 'venerable'] },
+    { to: '/reportes', txt: 'Reportes', roles: ['tesorero', 'venerable'] },
+    { to: '/auditoria', txt: 'Auditoría', roles: ['tesorero', 'venerable'] },
+    { to: '/configuracion', txt: 'Configuración', roles: ['tesorero', 'venerable'] },
   ]
   return todos.filter((e) => e.roles.includes(r))
 })
 
-function salir() {
-  db.salir()
+async function salir() {
+  await db.salir()
   router.push('/entrar')
 }
 </script>
@@ -39,11 +53,12 @@ function salir() {
   <div v-else class="layout">
     <header class="topbar no-print">
       <button class="hamb" @click="menuAbierto = !menuAbierto" aria-label="Menú">☰</button>
+      <img v-if="logo" :src="logoUrl" alt="Logo de la Logia" class="logo-cab" @error="logo = false" />
       <div class="marca">
         <strong>Tesorería</strong>
         <span>R∴L∴S∴ Simón Rodríguez N.º 194</span>
       </div>
-      <div class="tasa-chip" :class="{ falta: !db.tasaHoy }" @click="router.push('/tasas')">
+      <div class="tasa-chip" :class="{ falta: !db.tasaHoy }" @click="db.esTesorero && router.push('/tasas')">
         <template v-if="db.tasaHoy">Tasa hoy: {{ bs(db.tasaHoy.valor) }}</template>
         <template v-else>Sin tasa hoy</template>
       </div>
@@ -51,13 +66,20 @@ function salir() {
     <nav class="sidebar no-print" :class="{ abierto: menuAbierto }">
       <div class="quien">
         <div class="nombre">{{ db.miembroActual?.nombre || db.usuario.nombre || db.usuario.usuario }}</div>
-        <div class="rol">{{ ROLES[db.rol] }}</div>
+        <div class="rol">{{ ROLES[db.rol] }}<span v-if="db.modoServidor"> · {{ db.sync.guardando ? 'guardando…' : 'en línea' }}</span></div>
       </div>
       <RouterLink v-for="e in enlaces" :key="e.to" :to="e.to" class="nav" :class="{ activo: route.path === e.to }">{{ e.txt }}</RouterLink>
+      <template v-if="hojas.length">
+        <button class="nav-grupo" @click="libroAbierto = !libroAbierto">Libro contable (hojas) <span>{{ libroAbierto ? '▾' : '▸' }}</span></button>
+        <template v-if="libroAbierto">
+          <RouterLink v-for="e in hojas" :key="e.to" :to="e.to" class="nav sub" :class="{ activo: route.path === e.to }">{{ e.txt }}</RouterLink>
+        </template>
+      </template>
       <button class="nav salir" @click="salir">Cerrar sesión</button>
     </nav>
     <div v-if="menuAbierto" class="velo no-print" @click="menuAbierto = false"></div>
     <main class="contenido">
+      <div v-if="db.sync.error" class="aviso error no-print">{{ db.sync.error }}</div>
       <RouterView />
     </main>
   </div>
