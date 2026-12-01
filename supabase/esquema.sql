@@ -160,9 +160,9 @@ $$;
 -- Quién llena la asistencia de cada grado: Prim∴ Vig∴ → Compañeros, Seg∴ Vig∴ → Aprendices
 create or replace function public.puede_llenar_asistencia(p_grado text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.acceso_vigente() and (
+  select (public.es_admin() and p_grado in ('Compañero', 'Aprendiz')) or (public.acceso_vigente() and (
     (p_grado = 'Compañero' and public.mi_cargo() = 'primer_vigilante') or
-    (p_grado = 'Aprendiz' and public.mi_cargo() = 'segundo_vigilante'))
+    (p_grado = 'Aprendiz' and public.mi_cargo() = 'segundo_vigilante')))
 $$;
 -- Quién ve la asistencia de cada grado: su Vigilante, los de ese grado, los Maestros y los administradores
 create or replace function public.puede_ver_asistencia(p_grado text) returns boolean
@@ -179,6 +179,31 @@ language sql stable security definer set search_path = public as $$
     and coalesce((m.data->>'activo')::boolean, true)
   order by 2
 $$;
+
+-- Vincula la cuenta conectada con su ficha de miembro (por correo o por la cédula con la que se registró).
+-- Hace falta cuando el Tesorero o el VM crearon su cuenta antes de cargar los miembros del Excel.
+create or replace function public.vincular_mi_ficha() returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_perfil record;
+  v_cedula text;
+  v_id text;
+begin
+  select * into v_perfil from public.perfiles where user_id = auth.uid();
+  if v_perfil.user_id is null then return null; end if;
+  if v_perfil.miembro_id is not null then return v_perfil.miembro_id; end if;
+  select raw_user_meta_data->>'cedula' into v_cedula from auth.users where id = auth.uid();
+  select m.id into v_id from public.miembros m
+    where (lower(trim(m.data->>'correo')) = lower(v_perfil.correo)
+       or (public.norm_cedula(v_cedula) <> '' and public.norm_cedula(m.data->>'cedula') = public.norm_cedula(v_cedula)))
+      and not exists (select 1 from public.perfiles p where p.miembro_id = m.id)
+    limit 1;
+  if v_id is not null then
+    update public.perfiles set miembro_id = v_id, nombre = coalesce(nombre, (select data->>'nombre' from public.miembros where id = v_id))
+      where user_id = auth.uid();
+  end if;
+  return v_id;
+end $$;
 
 -- ---------- Seguridad por fila (RLS) ----------
 alter table public.lista_admin enable row level security;

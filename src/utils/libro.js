@@ -60,3 +60,28 @@ export function resumenMensual(db) {
     return { ym, ...l.total, capBs: l.capitaciones.bs, capUsd: l.capitaciones.usd }
   })
 }
+
+// Pagos registrados en meses anteriores que dicen cubrir este mes (p. ej. «noviembre y diciembre de 2026»).
+// Se muestran en la hoja del mes con la descripción tal cual; no suman al saldo porque el dinero entró el mes en que se pagó.
+export function pagadosPorAdelantado(db, ym) {
+  const [y, m] = ym.split('-').map(Number)
+  const nombre = MESES[m - 1]
+  const desde = addMonths(ym + '-01', -6)
+  const hasta = addMonths(ym + '-01', 0).slice(0, 8) + '00'
+  const filas = db.movimientos(desde, hasta)
+    .filter((x) => x.tipo === 'ingreso' && !x.saldoInicial)
+    .filter((x) => {
+      const t = (x.descripcion || '').toLowerCase()
+      if (!t.includes(nombre)) return false
+      const anios = t.match(/\b20\d\d\b/g)
+      return !anios || anios.includes(String(y))
+    })
+    .map((x) => {
+      const mi = x.miembroId ? db.miembros.find((z) => z.id === x.miembroId) : null
+      return { ...x, correspondeUsd: x.concepto === 'cuota' && mi ? Math.min(db.cuotaDe(mi), x.montoUSD || 0) : null }
+    })
+  return {
+    filas,
+    total: { usd: round2(filas.reduce((s, f) => s + (f.montoUSD || 0), 0)), corresponde: round2(filas.reduce((s, f) => s + (f.correspondeUsd || 0), 0)) },
+  }
+}

@@ -65,6 +65,7 @@ export const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual
 // Administrador = acceso total (Tesorero y Venerable Maestro). Usuario = cada hermano, solo lo suyo.
 export const ROLES = { tesorero: 'Administrador (Tesorero)', venerable: 'Administrador (Venerable Maestro)', miembro: 'Miembro' }
 // Datos que cada miembro puede editar de su propia ficha (igual que en supabase/esquema.sql)
+const CARGOS_NOMBRE = { primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante' }
 export const CAMPOS_EDITABLES = { telefono: 'Teléfono', direccion: 'Dirección', profesion: 'Profesión u oficio', fechaNacimiento: 'Fecha de nacimiento', emergencia: 'Contacto de emergencia' }
 
 export { normCedula, normTexto } from '../utils/format'
@@ -267,6 +268,32 @@ export const useDb = defineStore('db', {
         this.aplicarImportacion(structuredClone(DATOS_INICIALES))
         await this.guardar()
       }
+      await this.vincularMiFicha()
+    },
+    // Si la cuenta aún no está unida a su ficha de miembro, la busca por correo o cédula
+    async vincularMiFicha() {
+      if (!modoServidor || !this.perfil || this.perfil.miembro_id || !this.miembros.length) return
+      try {
+        const { data } = await supabase.rpc('vincular_mi_ficha', {})
+        if (data) this.perfil = { ...this.perfil, miembro_id: data }
+      } catch { /* sin conexión: se intenta en el próximo ingreso */ }
+    },
+    // El administrador une una cuenta con la ficha de un miembro
+    async vincularCuenta(userId, miembroId) {
+      const { error } = await supabase.from('perfiles').update({ miembro_id: miembroId || null }).eq('user_id', userId)
+      if (error) throw new Error(mensajeError(error))
+      const u = this.usuarios.find((x) => x.id === userId)
+      if (u) u.miembroId = miembroId || null
+      if (this.perfil?.user_id === userId) this.perfil = { ...this.perfil, miembro_id: miembroId || null }
+      this.commit('Vincular cuenta con ficha', `${u?.usuario}: ${this.nombreMiembro(miembroId)}`)
+    },
+    // Venerable Maestro y Tesorero designan los Vigilantes (un solo hermano por cargo)
+    designarCargo(cargo, miembroId) {
+      if (!this.esTesorero) throw new Error('Solo el Venerable Maestro o el Tesorero pueden designar los Vigilantes')
+      for (const x of this.miembros) if (x.cargo === cargo && x.id !== miembroId) x.cargo = ''
+      const m = this.miembros.find((x) => x.id === miembroId)
+      if (m) m.cargo = cargo
+      this.commit('Designar cargo', `${CARGOS_NOMBRE[cargo]}: ${m ? m.nombre : 'vacante'}`)
     },
     async cambiarRol(userId, rol) {
       const { error } = await supabase.from('perfiles').update({ rol }).eq('user_id', userId)
@@ -450,6 +477,8 @@ export const useDb = defineStore('db', {
     // ---------- Asistencia y planchas ----------
     // Prim∴ Vig∴ llena la de Compañeros; Seg∴ Vig∴ la de Aprendices (igual que en supabase/esquema.sql)
     puedeLlenarAsistencia(grado) {
+      // El Venerable Maestro y el Tesorero (administradores) pueden llenar ambos grados sin más pasos
+      if (this.esTesorero) return grado === 'Compañero' || grado === 'Aprendiz'
       return (grado === 'Compañero' && this.miCargo === 'primer_vigilante') || (grado === 'Aprendiz' && this.miCargo === 'segundo_vigilante')
     },
     // La ven su Vigilante, los de ese grado, los Maestros y los administradores

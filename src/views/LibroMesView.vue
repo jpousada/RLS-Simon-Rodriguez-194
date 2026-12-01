@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { useDb } from '../stores/db'
 import { fecha, num, nombreMes, aCSV, descargar, money, usd } from '../utils/format'
 import { CONCEPTOS } from '../stores/db'
-import { libroDelMes, mesesDelLibro } from '../utils/libro'
+import { libroDelMes, mesesDelLibro, pagadosPorAdelantado } from '../utils/libro'
 import Encabezado from '../components/Encabezado.vue'
 import Firmas from '../components/Firmas.vue'
 
@@ -21,6 +21,7 @@ const acumulado = computed(() => {
   return t
 })
 const porVerificar = computed(() => db.pagos.filter((p) => p.estado === 'pendiente' && p.fecha?.slice(0, 7) === ym.value).sort((a, b) => a.fecha.localeCompare(b.fecha)))
+const adelantados = computed(() => pagadosPorAdelantado(db, ym.value))
 const n = (v) => (v == null || v === 0 ? '' : num(v))
 const imprimir = () => window.print()
 function excel() {
@@ -28,6 +29,12 @@ function excel() {
   for (const f of libro.value.filas) F.push([fecha(f.fecha), f.descripcion, f.forma, f.referencia, f.inBs ?? '', f.inUsd ?? '', f.egBs ?? '', f.egUsd ?? '', f.saldoBs, f.saldoUsd])
   const t = libro.value.total
   F.push(['Total mensual', '', '', '', t.inBs, t.inUsd, t.egBs, t.egUsd], ['Acumulado', '', '', '', acumulado.value.inBs, acumulado.value.inUsd, acumulado.value.egBs, acumulado.value.egUsd], [], ['', '', '', 'Ingreso por capitaciones', libro.value.capitaciones.bs, libro.value.capitaciones.usd])
+  const a = adelantados.value
+  if (a.filas.length) {
+    F.push([], [`Pagos de ${nombreMes(ym.value)} hechos en meses anteriores (no suman al saldo de este mes)`], ['Fecha del pago', 'Descripción', 'Forma de pago', 'Referencia', 'Monto del pago USD', 'Corresponde a este mes USD'])
+    for (const f of a.filas) F.push([fecha(f.fecha), f.descripcion, f.forma, f.referencia, f.montoUSD, f.correspondeUsd ?? ''])
+    F.push(['Total', '', '', '', a.total.usd, a.total.corresponde])
+  }
   descargar(`contabilidad-${ym.value}.csv`, aCSV(F), 'text/csv')
 }
 </script>
@@ -66,6 +73,17 @@ function excel() {
       </table>
     </div>
     <p class="muted">USD equiv.: equivalencia en dólares a la tasa BCV del día de cada movimiento.</p>
+    <template v-if="adelantados.filas.length">
+      <h3 style="text-transform: none">Pagos de {{ nombreMes(ym) }} hechos en meses anteriores ({{ adelantados.filas.length }})</h3>
+      <p class="muted">Hermanos que ya pagaron este mes por adelantado. La descripción es la misma del libro del mes en que pagaron. No suman al saldo de esta hoja porque el dinero entró en ese otro mes.</p>
+      <div class="tabla-wrap"><table class="libro">
+        <thead><tr><th>Fecha del pago</th><th>Descripción</th><th>Forma de pago</th><th>Referencia</th><th class="n">Monto del pago USD</th><th class="n">Corresponde a este mes USD</th></tr></thead>
+        <tbody><tr v-for="f in adelantados.filas" :key="'a' + f.origen + f.id">
+          <td style="white-space: nowrap">{{ fecha(f.fecha) }}</td><td class="desc">{{ f.descripcion }}</td><td>{{ f.forma }}</td><td>{{ f.referencia }}</td><td class="n">{{ num(f.montoUSD) }}</td><td class="n">{{ f.correspondeUsd != null ? num(f.correspondeUsd) : '' }}</td>
+        </tr></tbody>
+        <tfoot><tr><td colspan="4">TOTAL</td><td class="n">{{ num(adelantados.total.usd) }}</td><td class="n">{{ num(adelantados.total.corresponde) }}</td></tr></tfoot>
+      </table></div>
+    </template>
     <template v-if="porVerificar.length">
       <h3>Pagos de miembros de este mes por verificar ({{ porVerificar.length }})</h3>
       <p class="muted no-print">Los registraron los miembros. Entran a la hoja del mes cuando el Tesorero los verifica en «Pagos».</p>

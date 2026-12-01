@@ -19,6 +19,27 @@ const error = ref('')
 const form = ref(null)
 const viendo = ref(null)
 const imprimir = () => window.print()
+// Designación de Vigilantes (Venerable Maestro y Tesorero)
+const maestros = computed(() => db.miembros.filter((m) => m.activo !== false && m.grado === 'Maestro').sort((a, b) => a.nombre.localeCompare(b.nombre)))
+const titular = (cargo) => db.miembros.find((m) => m.cargo === cargo)?.id || ''
+const designado = ref('')
+function designar(cargo, id) {
+  error.value = ''
+  designado.value = ''
+  try { db.designarCargo(cargo, id); designado.value = 'Designación guardada.' } catch (e) { error.value = e.message }
+}
+const sinFicha = computed(() => !db.miembroActual)
+const miFicha = ref('')
+async function unirMiFicha() {
+  error.value = ''
+  designado.value = ''
+  try {
+    await db.vincularCuenta(db.usuario.id, miFicha.value)
+    designado.value = 'Su cuenta quedó unida a su ficha.'
+    const g = visibles.value.find((x) => db.puedeLlenarAsistencia(x.grado))
+    if (g) actual.value = g.grado
+  } catch (e) { error.value = e.message }
+}
 
 async function cargarHermanos() {
   error.value = ''
@@ -74,6 +95,21 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
     </div>
   </div>
 
+  <div v-if="db.esTesorero" class="card grid no-print" style="margin-bottom: 12px">
+    <h2 style="margin: 0">Designar Vigilantes</h2>
+    <p class="muted" style="margin: 0">Basta con elegir aquí al hermano: desde ese momento el Primer Vigilante llena la asistencia de los Compañeros y el Segundo Vigilante la de los Aprendices. Usted, como Venerable Maestro o Tesorero, también puede llenar ambas sin hacer nada más.</p>
+    <div class="fila">
+      <label>Primer Vigilante
+        <select :value="titular('primer_vigilante')" @change="designar('primer_vigilante', $event.target.value)"><option value="">— Vacante —</option><option v-for="m in maestros" :key="m.id" :value="m.id">{{ m.nombre }}</option></select>
+      </label>
+      <label>Segundo Vigilante
+        <select :value="titular('segundo_vigilante')" @change="designar('segundo_vigilante', $event.target.value)"><option value="">— Vacante —</option><option v-for="m in maestros" :key="m.id" :value="m.id">{{ m.nombre }}</option></select>
+      </label>
+    </div>
+    <div v-if="designado" class="aviso ok">{{ designado }}</div>
+    <div v-if="!sinFicha" class="muted">Su cuenta está unida a la ficha de <b>{{ db.miembroActual.nombre }}</b> ({{ db.miGrado || 'sin grado' }}{{ db.miCargo ? ' · ' + (db.miCargo === 'primer_vigilante' ? 'Primer Vigilante: usted llena la asistencia de los Compañeros' : 'Segundo Vigilante: usted llena la asistencia de los Aprendices') : '' }}).</div>
+  </div>
+
   <div v-if="!visibles.length" class="aviso info">Esta sección la ven los Vigilantes, los Maestros y los hermanos de cada grado. Su ficha no tiene un grado que le dé acceso; si es un error, avise al Tesorero.</div>
   <template v-else>
     <div class="acciones no-print" style="margin-bottom: 12px">
@@ -81,8 +117,8 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
     </div>
     <div v-if="error" class="aviso error">{{ error }}</div>
     <div class="aviso info no-print">
-      La asistencia de los <b>{{ sec.titulo }}</b> la llena solo el <b>{{ sec.encargado }}</b>. La pueden ver los {{ sec.titulo }}, el {{ sec.encargado }}, los Maestros y los administradores.
-      <span v-if="puedeLlenar"> Usted es el encargado de llenarla.</span>
+      La asistencia de los <b>{{ sec.titulo }}</b> la llena el <b>{{ sec.encargado }}</b> (o el Venerable Maestro y el Tesorero). La pueden ver los {{ sec.titulo }}, el {{ sec.encargado }}, los Maestros y los administradores.
+      <span v-if="puedeLlenar"> Usted puede llenarla.</span>
     </div>
 
     <div class="doc">

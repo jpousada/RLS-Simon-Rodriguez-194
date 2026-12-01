@@ -34,6 +34,10 @@ async function quitarAdmin(c) {
   if (!confirmar('¿Quitar a ' + c + ' de la lista de administradores?')) return
   try { await db.quitarAdmin(c); await cargarAdmins() } catch (e) { error.value = e.message }
 }
+async function vincular(u, miembroId) {
+  error.value = ''
+  try { await db.vincularCuenta(u.id, miembroId); ok.value = 'Cuenta vinculada.' } catch (e) { error.value = e.message }
+}
 async function cambiarRol(u, rol) {
   error.value = ''
   try { await db.cambiarRol(u.id, rol) } catch (e) { error.value = e.message }
@@ -64,6 +68,7 @@ const totalesPlan = computed(() => {
 })
 function aplicarExcel() {
   db.aplicarImportacion(plan.value)
+  db.guardar()?.then?.(() => db.vincularMiFicha())
   ok.value = `Datos cargados: ${plan.value.miembros.length} miembros, ${plan.value.pagos.length} pagos de miembros, ${plan.value.ingresos.length} otros ingresos y ${plan.value.egresos.length} egresos.`
   cfg.value = { ...db.config }
   plan.value = null
@@ -182,11 +187,12 @@ function borrarTodo() {
       <button v-if="!db.modoServidor" class="btn sec sm der" @click="nuevoUsuario = { usuario: '', clave: '', rol: 'venerable', nombre: '', miembroId: null }; error = ''">+ Usuario</button></div>
     <p class="muted">Solo el Tesorero y el Venerable Maestro tienen acceso completo. Los miembros entran por «Primer ingreso» si están en la lista blanca (Miembros), y solo ven su propia cuenta.</p>
     <template v-if="db.modoServidor">
-      <p class="muted">Cuentas creadas en el servidor. Puede cambiar el rol de cada una. Para que alguien entre como Tesorero o Venerable Maestro, agregue su correo abajo y pídale que use «Primer ingreso».</p>
+      <p class="muted">Cuentas creadas en el servidor. Puede cambiar el rol de cada una y unirla con la ficha del hermano (así un administrador que también es Vigilante puede llenar la asistencia y ver «Mis datos»). Para que alguien entre como Tesorero o Venerable Maestro, agregue su correo abajo y pídale que use «Primer ingreso».</p>
       <div class="tabla-wrap"><table>
-        <thead><tr><th>Correo</th><th>Nombre</th><th>Rol</th></tr></thead>
+        <thead><tr><th>Correo</th><th>Nombre</th><th>Rol</th><th>Ficha de miembro</th></tr></thead>
         <tbody><tr v-for="u in db.usuarios" :key="u.id"><td>{{ u.usuario }}</td><td>{{ u.nombre || (u.miembroId ? db.nombreMiembro(u.miembroId) : '—') }}</td>
-          <td><select :value="u.rol" :disabled="u.id === db.usuario.id" @change="cambiarRol(u, $event.target.value)"><option v-for="(v, k) in ROLES" :key="k" :value="k">{{ v }}</option></select></td></tr></tbody>
+          <td><select :value="u.rol" :disabled="u.id === db.usuario.id" @change="cambiarRol(u, $event.target.value)"><option v-for="(v, k) in ROLES" :key="k" :value="k">{{ v }}</option></select></td>
+          <td><select :value="u.miembroId || ''" @change="vincular(u, $event.target.value)"><option value="">Sin vincular</option><option v-for="m in [...db.miembros].sort((a, b) => a.nombre.localeCompare(b.nombre))" :key="m.id" :value="m.id">{{ m.nombre }}</option></select></td></tr></tbody>
       </table></div>
       <h3 style="margin-top: 16px">Correos autorizados como administradores</h3>
       <table><tbody>
