@@ -55,8 +55,8 @@ const misPagos = computed(() => (yo.value ? db.pagos.filter((p) => p.miembroId =
     <div v-if="!yo" class="aviso warn">Su usuario no está vinculado a un miembro. Pida al Tesorero que lo vincule.</div>
     <template v-else>
       <div class="grid g3" style="margin-bottom: 16px">
-        <div class="kpi"><div class="lbl">Tasa de hoy</div><div class="val">{{ tasa ? bs(tasa.valor) : '—' }}</div><div class="sub">Bs por dólar</div></div>
-        <div class="kpi"><div class="lbl">Cuotas pendientes</div><div class="val" :style="{ color: misCuotas.deuda > 0 ? 'var(--rojo)' : 'var(--verde)' }">{{ usd(misCuotas.deuda) }}</div><div class="sub">{{ misCuotas.atrasados }} mes(es) atrasado(s)</div></div>
+        <div class="kpi"><div class="lbl">Tasa de hoy</div><div class="val">{{ tasa ? bs(tasa.valor) : '—' }}</div><div class="sub">Bs por dólar{{ tasa ? ' · ' + tasa.fuente : '' }}</div></div>
+        <div class="kpi"><div class="lbl">Cuotas pendientes</div><div class="val" :style="{ color: misCuotas.deuda > 0 ? 'var(--rojo)' : 'var(--verde)' }">{{ usd(misCuotas.deuda) }}</div><div class="sub">{{ misCuotas.atrasados }} mes(es) atrasado(s)<template v-if="misCuotas.deuda > 0 && tasa"> · hoy son {{ bs(misCuotas.deuda * tasa.valor) }}</template></div></div>
         <div class="kpi"><div class="lbl">Préstamos</div><div class="val">{{ usd(misPrestamos.reduce((s, x) => s + x.e.saldo, 0)) }}</div><div class="sub">saldo por pagar</div></div>
       </div>
       <div class="acciones" style="margin-bottom: 16px">

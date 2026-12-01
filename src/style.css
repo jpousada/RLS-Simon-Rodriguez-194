@@ -157,3 +157,5 @@ table.libro th { white-space: nowrap; }
 .nav-grupo { margin-top: 8px; padding: 9px 12px 4px; font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); background: none; border: 0; text-align: left; font: inherit; font-size: .75rem; cursor: pointer; display: flex; justify-content: space-between; }
 .nav.sub { padding: 6px 12px 6px 22px; font-size: .9rem; }
 @media print { @page { size: landscape; } }
+.solo-print { display: none; }
+@media print { .solo-print { display: block; } }

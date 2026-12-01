@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useDb, normCedula } from '../stores/db'
-import { usd, hoy } from '../utils/format'
+import { usd, hoy, fecha, descargar } from '../utils/format'
+import { CARGOS, generarFormato, leerFormato } from '../utils/formatoMiembros'
 import Modal from '../components/Modal.vue'
 import Estado from '../components/Estado.vue'
 
@@ -11,6 +12,24 @@ const error = ref('')
 const cuenta = ref(null)
 const buscar = ref('')
 const filtroLista = ref('')
+// ---- Formato de fichas (grado, cargo y fechas de iniciación, aumento de salario y exaltación) ----
+const formato = ref(null)
+async function xlsx() { const mod = await import('xlsx'); return mod.SSF ? mod : mod.default }
+async function bajarFormato() {
+  const X = await xlsx()
+  descargar('formato-fichas-miembros.xlsx', generarFormato(X, db.miembros), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+async function subirFormato(ev) {
+  const f = ev.target.files[0]
+  if (!f) return
+  try { formato.value = leerFormato(await xlsx(), new Uint8Array(await f.arrayBuffer()), db.miembros) } catch (e) { aviso.value = ''; error.value = 'No se pudo leer el formato: ' + e.message }
+  ev.target.value = ''
+}
+function aplicarFormato() {
+  const n = db.aplicarFormatoFichas(formato.value)
+  formato.value = null
+  aviso.value = `Se actualizaron las fichas de ${n} miembros.`
+}
 
 // ---- Carga masiva de correos ----
 const masivo = ref(null) // { texto, filas }
@@ -57,8 +76,8 @@ function aplicarMasivo() {
   aviso.value = `Se guardaron ${n} correos. Esos miembros ya pueden usar «Primer ingreso».`
 }
 const aviso = ref('')
-const acceso = (m, u) => (m.activo === false ? 'inactivo' : m.habilitado === false ? 'bloqueado' : !m.cedula || !m.correo ? 'incompleto' : u ? 'con-acceso' : 'habilitado')
-const ETQ = { inactivo: ['Inactivo', 'b-neu'], bloqueado: ['No habilitado', 'b-mal'], incompleto: ['Falta cédula o correo', 'b-esp'], 'con-acceso': ['Con acceso', 'b-ok'], habilitado: ['Habilitado', 'b-ok'] }
+const acceso = (m, u) => (m.activo === false ? 'inactivo' : m.habilitado === false ? 'bloqueado' : !m.cedula ? 'incompleto' : u ? 'con-acceso' : 'habilitado')
+const ETQ = { inactivo: ['Inactivo', 'b-neu'], bloqueado: ['No habilitado', 'b-mal'], incompleto: ['Falta cédula', 'b-esp'], 'con-acceso': ['Con acceso', 'b-ok'], habilitado: ['Habilitado', 'b-ok'] }
 const resumenLista = computed(() => {
   const r = { habilitados: 0, incompletos: 0, conAcceso: 0 }
   for (const x of lista.value) { const a = acceso(x.m, x.u); if (a === 'con-acceso') r.conAcceso++; if (a === 'habilitado' || a === 'con-acceso') r.habilitados++; if (a === 'incompleto') r.incompletos++ }
@@ -72,7 +91,7 @@ const lista = computed(() => db.miembros
   .sort((a, b) => a.m.nombre.localeCompare(b.m.nombre)))
 
 function nuevo() {
-  editando.value = { nombre: '', cedula: '', grado: 'Maestro', telefono: '', correo: '', fechaIngreso: hoy(), cuotaPersonal: '', deudaAnterior: 0, activo: true, habilitado: true }
+  editando.value = { nombre: '', cedula: '', grado: 'Maestro', telefono: '', correo: '', fechaIngreso: hoy(), cuotaPersonal: '', deudaAnterior: 0, activo: true, habilitado: true, cargo: '' }
   error.value = ''
 }
 function guardar() {
@@ -105,19 +124,21 @@ async function crearCuenta() {
   <div class="acciones" style="margin-bottom: 12px">
     <h1 style="margin: 0">Miembros</h1>
     <div v-if="db.esTesorero" class="acciones der">
+      <button class="btn sec" @click="bajarFormato">Descargar formato de fichas</button>
+      <label class="btn sec" style="cursor: pointer">Subir formato de fichas <input type="file" accept=".xlsx,.xls" style="display: none" @change="subirFormato" /></label>
       <button class="btn sec" @click="masivo = { texto: '' }">Cargar correos en lote</button>
       <button class="btn" @click="nuevo">+ Agregar miembro</button>
     </div>
   </div>
   <div v-if="aviso" class="aviso ok">{{ aviso }}</div>
   <div class="aviso info">
-    <b>Lista blanca de acceso:</b> solo pueden entrar los miembros de esta lista que estén activos y habilitados. En «Primer ingreso» escriben su cédula y su correo; si coinciden con los de aquí, crean su contraseña y solo ven su propia cuenta.
-    <br />{{ resumenLista.habilitados }} habilitados · {{ resumenLista.conAcceso }} ya crearon su acceso · {{ resumenLista.incompletos }} sin cédula o correo
+    <b>Lista blanca de acceso:</b> solo pueden crear su usuario los miembros activos y habilitados de esta lista. En «Primer ingreso» escriben su cédula; si coincide con la de aquí, eligen su correo y contraseña (el correo queda guardado en su ficha) y solo ven su propia cuenta.
+    <br />{{ resumenLista.habilitados }} habilitados · {{ resumenLista.conAcceso }} ya crearon su acceso · {{ resumenLista.incompletos }} sin cédula
   </div>
   <div class="card fila">
     <label>Buscar <input v-model="buscar" placeholder="Nombre, cédula o correo" /></label>
     <label>Acceso
-      <select v-model="filtroLista"><option value="">Todos</option><option value="incompleto">Falta cédula o correo</option><option value="habilitado">Habilitados sin acceso aún</option><option value="con-acceso">Con acceso</option><option value="bloqueado">No habilitados</option><option value="inactivo">Inactivos</option></select>
+      <select v-model="filtroLista"><option value="">Todos</option><option value="incompleto">Falta cédula</option><option value="habilitado">Habilitados sin acceso aún</option><option value="con-acceso">Con acceso</option><option value="bloqueado">No habilitados</option><option value="inactivo">Inactivos</option></select>
     </label>
   </div>
 
@@ -127,7 +148,7 @@ async function crearCuenta() {
       <tbody>
         <tr v-for="{ m, e, u } in lista" :key="m.id">
           <td><RouterLink :to="'/estado-cuenta/' + m.id">{{ m.nombre }}</RouterLink></td>
-          <td>{{ m.cedula || '—' }}</td><td>{{ m.correo || '—' }}</td><td>{{ m.grado }}</td>
+          <td>{{ m.cedula || '—' }}</td><td>{{ m.correo || '—' }}</td><td>{{ m.grado }}<div v-if="m.cargo" class="muted">{{ CARGOS[m.cargo] }}</div></td>
           <td class="n" :style="{ color: e.deuda > 0 ? 'var(--rojo)' : '' }">{{ usd(e.deuda) }}</td>
           <td><Estado v-if="!m.activo" v="inactivo" /><Estado v-else :v="e.atrasados ? 'atrasado' : 'pagado'" /><div v-if="m.notaEstado" class="muted">{{ m.notaEstado }}</div></td>
           <td>
@@ -141,6 +162,19 @@ async function crearCuenta() {
     </table>
   </div>
 
+  <Modal v-if="formato" titulo="Revisar formato de fichas" ancho @cerrar="formato = null">
+    <p>{{ formato.filter((f) => f.miembroId && !f.problema).length }} fichas listas para actualizar · {{ formato.filter((f) => !f.miembroId || f.problema).length }} con problemas (no se cargan). Las celdas vacías no borran lo que ya está cargado.</p>
+    <div class="tabla-wrap" style="max-height: 380px; overflow-y: auto"><table>
+      <thead><tr><th>Hermano</th><th>Grado</th><th>Cargo</th><th>Iniciación</th><th>Aumento</th><th>Exaltación</th><th>Estado</th></tr></thead>
+      <tbody><tr v-for="(f, i) in formato" :key="i">
+        <td>{{ f.nombre }}</td><td>{{ f.cambios.grado || '' }}</td><td>{{ CARGOS[f.cambios.cargo || ''] }}</td>
+        <td>{{ fecha(f.cambios.fechaIniciacion || '') }}</td><td>{{ fecha(f.cambios.fechaAumento || '') }}</td><td>{{ fecha(f.cambios.fechaExaltacion || '') }}</td>
+        <td><span class="badge" :class="f.problema || !f.miembroId ? 'b-mal' : 'b-ok'">{{ f.problema || 'Listo' }}</span></td>
+      </tr></tbody>
+    </table></div>
+    <div class="acciones" style="margin-top: 12px"><button class="btn" @click="aplicarFormato">Guardar estas fichas</button><button class="btn sec" @click="formato = null">Cancelar</button></div>
+  </Modal>
+
   <Modal v-if="editando" :titulo="editando.id ? 'Editar miembro' : 'Nuevo miembro'" @cerrar="editando = null">
     <form class="grid" @submit.prevent="guardar">
       <div v-if="error" class="aviso error">{{ error }}</div>
@@ -150,6 +184,16 @@ async function crearCuenta() {
         <label>Grado
           <select v-model="editando.grado"><option>Aprendiz</option><option>Compañero</option><option>Maestro</option><option>Otro</option></select>
         </label>
+      </div>
+      <div class="fila">
+        <label>Cargo
+          <select v-model="editando.cargo"><option value="">Ninguno</option><option value="primer_vigilante">Primer Vigilante</option><option value="segundo_vigilante">Segundo Vigilante</option></select>
+        </label>
+        <label>Fecha de iniciación <input v-model="editando.fechaIniciacion" type="date" /></label>
+      </div>
+      <div class="fila">
+        <label>Fecha de aumento de salario (Comp∴) <input v-model="editando.fechaAumento" type="date" /></label>
+        <label>Fecha de exaltación (M∴) <input v-model="editando.fechaExaltacion" type="date" /></label>
       </div>
       <div class="fila">
         <label>Teléfono <input v-model="editando.telefono" /></label>
@@ -166,7 +210,7 @@ async function crearCuenta() {
       </div>
       <label class="check"><input v-model="editando.activo" type="checkbox" /> Miembro activo</label>
       <label class="check"><input v-model="editando.habilitado" type="checkbox" /> Habilitado para ingresar a la página (lista blanca)</label>
-      <p class="muted" style="margin: 0">Para que pueda registrarse necesita cédula y correo.</p>
+      <p class="muted" style="margin: 0">Para que pueda registrarse necesita su cédula. El cargo de Vigilante le permite llenar la asistencia: Primer Vigilante la de los Compañeros y Segundo Vigilante la de los Aprendices.</p>
       <div class="acciones"><button class="btn">Guardar</button></div>
     </form>
   </Modal>

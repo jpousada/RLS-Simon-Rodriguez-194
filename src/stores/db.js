@@ -4,11 +4,12 @@
 import { defineStore } from 'pinia'
 import { hoy, uid, round2, mes, addDays, addMonths, finDeMes, normCedula, normTexto } from '../utils/format'
 import { supabase, modoServidor, TABLAS, leerTabla, mensajeError } from '../lib/servidor'
+import { consultarTasaBCV } from '../lib/tasaBcv'
 
 // Copia de lo último que se guardó en el servidor (para enviar solo los cambios)
 const ultimoGuardado = {}
 let colaGuardado = Promise.resolve()
-const TRANSITORIOS = ['sesion', 'perfil', 'sync']
+const TRANSITORIOS = ['sesion', 'perfil', 'sync', 'tasaEnLinea']
 
 const CLAVE = 'tesoreria-srod194-v1'
 
@@ -61,7 +62,10 @@ export const BANCOS = [
   'Zelle / banco en EE. UU.', 'Efectivo', 'Otro',
 ]
 export const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' }
-export const ROLES = { tesorero: 'Tesorero', venerable: 'Venerable Maestro', miembro: 'Miembro' }
+// Administrador = acceso total (Tesorero y Venerable Maestro). Usuario = cada hermano, solo lo suyo.
+export const ROLES = { tesorero: 'Administrador (Tesorero)', venerable: 'Administrador (Venerable Maestro)', miembro: 'Miembro' }
+// Datos que cada miembro puede editar de su propia ficha (igual que en supabase/esquema.sql)
+export const CAMPOS_EDITABLES = { telefono: 'Teléfono', direccion: 'Dirección', profesion: 'Profesión u oficio', fechaNacimiento: 'Fecha de nacimiento', emergencia: 'Contacto de emergencia' }
 
 export { normCedula, normTexto } from '../utils/format'
 
@@ -90,6 +94,7 @@ function estadoInicial() {
     },
     usuarios: [],
     miembros: [],
+    asistencia: [],
     tasas: [],
     cuentas: [
       { id: 'caja-usd', nombre: 'Caja en dólares', banco: 'Efectivo', moneda: 'USD' },
@@ -118,7 +123,7 @@ function fotoDe(lista, clave = 'id') {
 
 export const useDb = defineStore('db', {
   // En modo servidor el estado arranca vacío y se llena al iniciar sesión
-  state: () => ({ ...(modoServidor ? estadoInicial() : cargar()), sesion: null, perfil: null, sync: { guardando: false, error: '' } }),
+  state: () => ({ ...(modoServidor ? estadoInicial() : cargar()), sesion: null, perfil: null, sync: { guardando: false, error: '' }, tasaEnLinea: null }),
 
   getters: {
     usuario(s) {
@@ -142,7 +147,13 @@ export const useDb = defineStore('db', {
       return this.miembros.find((m) => m.id === this.usuario?.miembroId) || null
     },
     tasaHoy() {
-      return this.tasaDe(hoy())
+      return this.tasaVigente(hoy())
+    },
+    miGrado() {
+      return this.miembroActual?.grado || ''
+    },
+    miCargo() {
+      return this.miembroActual?.cargo || ''
     },
     tasasOrdenadas(s) {
       return [...s.tasas].sort((a, b) => b.fecha.localeCompare(a.fecha))
@@ -178,7 +189,7 @@ export const useDb = defineStore('db', {
           const clave = def.clave || 'id'
           const antes = ultimoGuardado[col] || new Map()
           const ahora = fotoDe(this[col], clave)
-          const fila = (x) => ({ id: x[clave], data: x, ...(def.miembro ? { miembro_id: x.miembroId } : {}) })
+          const fila = (x) => ({ id: x[clave], data: x, ...(def.miembro ? { miembro_id: x.miembroId } : {}), ...(def.columnas ? def.columnas(x) : {}) })
           const nuevos = this[col].filter((x) => !antes.has(x[clave]))
           const cambiados = def.soloAgregar ? [] : this[col].filter((x) => antes.has(x[clave]) && antes.get(x[clave]) !== ahora.get(x[clave]))
           const borrados = def.soloAgregar ? [] : [...antes.keys()].filter((k) => !ahora.has(k))
@@ -355,7 +366,7 @@ export const useDb = defineStore('db', {
         if (id && this.usuarios.some((u) => u.id === id)) this.sesion = id
       } catch { /* nada */ }
     },
-    // Primer ingreso de un miembro: debe coincidir cédula + correo con la lista del Taller
+    // Primer ingreso de un miembro: lista blanca por cédula (miembro activo). El correo queda en su ficha.
     async registrarse({ cedula, correo, clave }) {
       const ced = normCedula(cedula)
       const mail = (correo || '').trim().toLowerCase()
@@ -364,7 +375,7 @@ export const useDb = defineStore('db', {
       if (modoServidor) {
         const { data: ok, error } = await supabase.rpc('puede_registrarse', { p_cedula: ced, p_correo: mail })
         if (error) throw new Error(mensajeError(error))
-        if (!ok) throw new Error('Sus datos no aparecen en la lista de miembros del Taller. Verifique cédula y correo, o pida al Tesorero que lo agregue.')
+        if (!ok) throw new Error('Esa cédula no corresponde a un miembro activo del Taller, o ya tiene un acceso creado. Verifique la cédula o comuníquese con el Tesorero.')
         const r = await supabase.auth.signUp({ email: mail, password: clave, options: { data: { cedula: ced } } })
         if (r.error) throw new Error(mensajeError(r.error))
         if (!r.data.session) return 'confirmar'
@@ -374,12 +385,13 @@ export const useDb = defineStore('db', {
         return 'listo'
       }
       const m = this.miembros.find((x) => normCedula(x.cedula) === ced)
-      if (!m || !m.correo || m.correo.trim().toLowerCase() !== mail || !this.enListaBlanca(m.id)) {
+      if (!m || !this.enListaBlanca(m.id)) {
         this.log('Registro rechazado', `cédula ${ced}`)
         this.guardar()
-        throw new Error('Sus datos no aparecen en la lista de miembros del Taller. Verifique cédula y correo, o pida al Tesorero que lo agregue.')
+        throw new Error('Esa cédula no corresponde a un miembro activo del Taller. Verifique la cédula o comuníquese con el Tesorero.')
       }
-      if (this.usuarios.some((u) => u.miembroId === m.id)) throw new Error('Ya existe un acceso para este miembro. Use «Entrar» con su cédula o correo.')
+      if (this.usuarios.some((u) => u.miembroId === m.id)) throw new Error('Ya existe un acceso para esta cédula. Use «Entrar» con su cédula o correo.')
+      m.correo = mail
       await this.crearUsuario({ usuario: ced.toLowerCase(), clave, rol: 'miembro', miembroId: m.id, nombre: m.nombre })
       await this.entrar(ced, clave)
     },
@@ -388,7 +400,7 @@ export const useDb = defineStore('db', {
         await supabase.auth.signOut()
         this.perfil = null
         const base = estadoInicial()
-        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios']) st[k] = [] ; st.cuentas = base.cuentas })
+        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios', 'asistencia']) st[k] = [] ; st.cuentas = base.cuentas })
         for (const k in ultimoGuardado) delete ultimoGuardado[k]
         return
       }
@@ -420,6 +432,67 @@ export const useDb = defineStore('db', {
       }
       return m
     },
+    // Formato de fichas (grado, cargo, fechas): aplica solo los campos con dato
+    aplicarFormatoFichas(filas) {
+      let n = 0
+      for (const f of filas) {
+        if (!f.miembroId || f.problema) continue
+        const i = this.miembros.findIndex((x) => x.id === f.miembroId)
+        if (i < 0) continue
+        if (f.cambios.cargo) for (const x of this.miembros) if (x.id !== f.miembroId && x.cargo === f.cambios.cargo) x.cargo = ''
+        this.miembros[i] = { ...this.miembros[i], ...f.cambios }
+        n++
+      }
+      this.commit('Cargar formato de fichas', `${n} miembros actualizados`)
+      return n
+    },
+
+    // ---------- Asistencia y planchas ----------
+    // Prim∴ Vig∴ llena la de Compañeros; Seg∴ Vig∴ la de Aprendices (igual que en supabase/esquema.sql)
+    puedeLlenarAsistencia(grado) {
+      return (grado === 'Compañero' && this.miCargo === 'primer_vigilante') || (grado === 'Aprendiz' && this.miCargo === 'segundo_vigilante')
+    },
+    // La ven su Vigilante, los de ese grado, los Maestros y los administradores
+    puedeVerAsistencia(grado) {
+      return this.esTesorero || this.miGrado === 'Maestro' || this.miGrado === grado || this.puedeLlenarAsistencia(grado)
+    },
+    async listaGrado(grado) {
+      if (modoServidor && !this.esTesorero) {
+        const { data, error } = await supabase.rpc('lista_grado', { p_grado: grado })
+        if (error) throw new Error(mensajeError(error))
+        return data || []
+      }
+      return this.miembros.filter((m) => m.grado === grado && m.activo !== false).map((m) => ({ id: m.id, nombre: m.nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre))
+    },
+    guardarAsistencia(reg) {
+      if (!this.puedeLlenarAsistencia(reg.grado)) throw new Error('Solo el Vigilante encargado puede llenar esta asistencia')
+      if (!reg.fecha) throw new Error('Indique la fecha de la tenida')
+      const datos = { ...reg, registros: reg.registros.map((r) => ({ ...r, entregada: !!r.entregada, leida: !!r.leida, asistio: !!r.asistio })) }
+      if (reg.id) {
+        const i = this.asistencia.findIndex((x) => x.id === reg.id)
+        this.asistencia[i] = { ...this.asistencia[i], ...datos, editadoPor: this.usuario?.usuario, editadoEn: new Date().toISOString() }
+      } else {
+        this.asistencia.push({ ...datos, id: uid(), creadoPor: this.usuario?.usuario, creadoEn: new Date().toISOString() })
+      }
+      this.commit('Registrar asistencia', `${reg.grado} · ${reg.fecha}`)
+    },
+    eliminarAsistencia(id) {
+      const r = this.asistencia.find((x) => x.id === id)
+      if (!r || !this.puedeLlenarAsistencia(r.grado)) throw new Error('Solo el Vigilante encargado puede borrar esta asistencia')
+      this.asistencia = this.asistencia.filter((x) => x.id !== id)
+      this.commit('Borrar asistencia', `${r.grado} · ${r.fecha}`)
+    },
+
+    // El miembro edita solo sus datos de contacto
+    editarMisDatos(campos) {
+      const m = this.miembroActual
+      if (!m) throw new Error('Su usuario no está vinculado a una ficha de miembro')
+      const limpio = {}
+      for (const k of Object.keys(CAMPOS_EDITABLES)) if (k in campos) limpio[k] = (campos[k] ?? '').toString().trim()
+      const i = this.miembros.findIndex((x) => x.id === m.id)
+      this.miembros[i] = { ...m, ...limpio, actualizadoPor: this.usuario?.usuario, actualizadoEn: new Date().toISOString() }
+      this.commit('Actualizar mis datos', m.nombre)
+    },
     // Carga masiva de correos: [{ cedula, correo }]
     asignarCorreos(lista) {
       let n = 0
@@ -443,6 +516,30 @@ export const useDb = defineStore('db', {
     tasaDe(fecha) {
       return this.tasas.find((t) => t.fecha === fecha) || null
     },
+    // Tasa aplicable a una fecha: la registrada ese día; si es hoy y aún no está guardada, la del BCV
+    // consultada en línea; si no, la última publicada en los 7 días anteriores (fines de semana y feriados).
+    tasaVigente(fecha) {
+      const exacta = this.tasaDe(fecha)
+      if (exacta) return exacta
+      if (fecha === hoy() && this.tasaEnLinea) return { fecha, valor: this.tasaEnLinea.valor, fuente: this.tasaEnLinea.fuente }
+      const limite = new Date(fecha + 'T12:00:00')
+      limite.setDate(limite.getDate() - 7)
+      const desde = limite.toISOString().slice(0, 10)
+      const previa = this.tasas.filter((t) => t.fecha < fecha && t.fecha >= desde).sort((a, b) => b.fecha.localeCompare(a.fecha))[0]
+      return previa ? { fecha, valor: previa.valor, fuente: `última publicada, del ${previa.fecha.split('-').reverse().join('/')}` } : null
+    },
+    // Consulta la tasa BCV del día (al entrar y cada 30 min). Si hay un administrador conectado, la guarda sola.
+    async actualizarTasaAuto() {
+      const t = await consultarTasaBCV()
+      if (!t) return null
+      this.tasaEnLinea = t
+      // Se guarda si hoy no hay tasa, o si la automática de hoy cambió (una tasa escrita a mano no se toca)
+      const guardada = this.tasaDe(hoy())
+      if (this.esTesorero && (!guardada || (guardada.fuente === t.fuente && guardada.valor !== t.valor))) {
+        try { this.guardarTasa({ fecha: hoy(), valor: t.valor, fuente: t.fuente }) } catch { /* sin permiso o sin conexión */ }
+      }
+      return t
+    },
     guardarTasa({ fecha, valor, fuente }) {
       valor = Number(valor)
       if (!(valor > 0)) throw new Error('La tasa debe ser mayor que cero')
@@ -459,7 +556,7 @@ export const useDb = defineStore('db', {
     },
     // Calcula los equivalentes y congela la tasa del día del movimiento
     convertir(monto, moneda, fecha) {
-      const t = this.tasaDe(fecha)
+      const t = this.tasaVigente(fecha)
       if (!t) throw new Error(`No hay tasa registrada para el ${fecha.split('-').reverse().join('/')}. El tesorero debe cargarla antes de registrar el movimiento.`)
       monto = Number(monto)
       if (!(monto > 0)) throw new Error('El monto debe ser mayor que cero')
@@ -517,8 +614,27 @@ export const useDb = defineStore('db', {
       p.verificadoPor = this.usuario?.usuario
       this.commit('Rechazar pago', `${this.nombreMiembro(p.miembroId)} · ${motivo}`)
     },
+    // El miembro solo puede tocar lo suyo mientras siga pendiente; el administrador, todo
+    _exigirPropioPendiente(reg, estado) {
+      if (this.esTesorero) return
+      if (reg.miembroId !== this.miembroActual?.id) throw new Error('Solo puede modificar sus propios registros')
+      if (reg.estado !== estado) throw new Error('Ya fue revisado por el Tesorero; no se puede modificar')
+    },
+    editarPago(id, cambios) {
+      const p = this.pagos.find((x) => x.id === id)
+      this._exigirPropioPendiente(p, 'pendiente')
+      if (p.estado !== 'pendiente') throw new Error('Solo se pueden corregir pagos pendientes de verificar')
+      const nuevo = { ...p, ...cambios, miembroId: p.miembroId, estado: 'pendiente' }
+      this.exigirAbierto(nuevo.fecha)
+      if (!nuevo.referencia?.trim() && nuevo.metodo !== 'efectivo') throw new Error('Indique el número de referencia')
+      Object.assign(nuevo, this.convertir(nuevo.monto, nuevo.moneda, nuevo.fecha), { monto: Number(nuevo.monto), editadoPor: this.usuario?.usuario, editadoEn: new Date().toISOString() })
+      this.pagos[this.pagos.findIndex((x) => x.id === id)] = nuevo
+      this.commit('Corregir pago', `${this.nombreMiembro(p.miembroId)} · ${nuevo.monto} ${nuevo.moneda} · ref ${nuevo.referencia || 'efectivo'}`)
+      return nuevo
+    },
     eliminarPago(id) {
       const p = this.pagos.find((x) => x.id === id)
+      this._exigirPropioPendiente(p, 'pendiente')
       this.exigirAbierto(p.fecha)
       this.pagos = this.pagos.filter((x) => x.id !== id)
       this.commit('Eliminar pago', `${this.nombreMiembro(p.miembroId)} · ref ${p.referencia}`)
@@ -718,7 +834,10 @@ export const useDb = defineStore('db', {
         if (viejo) {
           cambio[m.id] = viejo.id
           m.id = viejo.id
-          if (!m.correo && viejo.correo) m.correo = viejo.correo
+          // Lo que no viene en el Excel se conserva (correo, contacto, fechas de grado, cargo)
+          for (const k of ['correo', 'telefono', 'direccion', 'profesion', 'fechaNacimiento', 'emergencia', 'fechaIniciacion', 'fechaAumento', 'fechaExaltacion', 'cargo']) {
+            if (!m[k] && viejo[k]) m[k] = viejo[k]
+          }
           if (viejo.habilitado === false) m.habilitado = false
         }
       }
@@ -767,6 +886,23 @@ export const useDb = defineStore('db', {
       this.prestamos.push(pr)
       this.commit('Solicitar préstamo', `${this.nombreMiembro(p.miembroId)} · $${pr.monto}`)
       return pr
+    },
+    editarSolicitud(id, cambios) {
+      const p = this.prestamos.find((x) => x.id === id)
+      this._exigirPropioPendiente(p, 'solicitado')
+      if (p.estado !== 'solicitado') throw new Error('Solo se pueden corregir solicitudes sin aprobar')
+      if (!(Number(cambios.monto) > 0)) throw new Error('Indique el monto solicitado')
+      if (!(Number(cambios.nCuotas) >= 1)) throw new Error('Indique el número de cuotas')
+      const i = this.prestamos.findIndex((x) => x.id === id)
+      this.prestamos[i] = { ...p, monto: Number(cambios.monto), motivo: cambios.motivo, nCuotas: Number(cambios.nCuotas), frecuencia: cambios.frecuencia }
+      this.commit('Corregir solicitud de préstamo', `${this.nombreMiembro(p.miembroId)} · $${cambios.monto}`)
+    },
+    retirarSolicitud(id) {
+      const p = this.prestamos.find((x) => x.id === id)
+      this._exigirPropioPendiente(p, 'solicitado')
+      if (p.estado !== 'solicitado') throw new Error('Solo se pueden retirar solicitudes sin aprobar')
+      this.prestamos = this.prestamos.filter((x) => x.id !== id)
+      this.commit('Retirar solicitud de préstamo', `${this.nombreMiembro(p.miembroId)} · $${p.monto}`)
     },
     planCuotas({ monto, interes, nCuotas, frecuencia, fechaInicio }) {
       const total = round2(Number(monto) * (1 + Number(interes || 0) / 100))

@@ -26,7 +26,20 @@ const verificarYa = ref(db.esTesorero)
 const error = ref('')
 const listo = ref(null)
 
-const tasa = computed(() => db.tasaDe(f.value.fecha))
+const tasa = computed(() => db.tasaVigente(f.value.fecha))
+if (!db.tasaVigente(hoy())) db.actualizarTasaAuto()
+// Conversión: el hermano puede escribir el monto en dólares y la app calcula los bolívares (o al revés)
+const montoDolares = ref('')
+function desdeDolares() {
+  const d = Number(montoDolares.value)
+  if (!tasa.value || !(d > 0)) return
+  f.value.monto = f.value.moneda === 'Bs' ? round2(d * tasa.value.valor) : round2(d)
+}
+watch(() => [montoDolares.value, f.value.moneda, tasa.value?.valor], desdeDolares)
+function usarDeuda(dolares) {
+  montoDolares.value = round2(dolares)
+  desdeDolares()
+}
 const equivalente = computed(() => {
   const m = Number(f.value.monto)
   if (!tasa.value || !(m > 0)) return null
@@ -120,9 +133,20 @@ function otro() {
       </label>
     </div>
 
+    <div v-if="tasa" class="fila">
+      <label>Calcular desde dólares (opcional)
+        <input v-model="montoDolares" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Ej.: 15" />
+        <span class="muted">Escriba cuántos $ quiere pagar y la app llena el monto{{ f.moneda === 'Bs' ? ' en bolívares' : '' }}.</span>
+      </label>
+      <div v-if="estadoCuotas && f.concepto === 'cuota' && estadoCuotas.deuda > 0" class="acciones" style="align-self: end">
+        <button type="button" class="btn sec sm" @click="usarDeuda(estadoCuotas.cuota)">Una cuota: {{ usd(estadoCuotas.cuota) }} = {{ bs(round2(estadoCuotas.cuota * tasa.valor)) }}</button>
+        <button type="button" class="btn sec sm" @click="usarDeuda(estadoCuotas.deuda)">Todo lo pendiente: {{ usd(estadoCuotas.deuda) }} = {{ bs(round2(estadoCuotas.deuda * tasa.valor)) }}</button>
+      </div>
+    </div>
+
     <div class="aviso" :class="tasa ? 'info' : 'error'">
-      <template v-if="tasa">Tasa del {{ fecha(f.fecha) }}: <b>{{ bs(tasa.valor) }}</b> por dólar ({{ tasa.fuente }}). <span v-if="equivalente">Equivale a <b>{{ equivalente }}</b>.</span> Esta tasa queda guardada con el pago.</template>
-      <template v-else>No hay tasa registrada para el {{ fecha(f.fecha) }}. El Tesorero debe cargarla antes de registrar pagos con esta fecha.</template>
+      <template v-if="tasa">Tasa BCV del {{ fecha(f.fecha) }}: <b>{{ bs(tasa.valor) }}</b> por dólar ({{ tasa.fuente }}). <span v-if="equivalente">Equivale a <b>{{ equivalente }}</b>.</span> Esta tasa queda guardada con el pago.</template>
+      <template v-else>No se pudo obtener la tasa BCV del {{ fecha(f.fecha) }} (sin conexión con el BCV y sin tasa registrada esos días). Intente de nuevo en unos minutos o avise al Tesorero.</template>
     </div>
 
     <div class="fila">

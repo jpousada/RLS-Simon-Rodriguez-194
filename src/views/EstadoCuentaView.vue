@@ -37,7 +37,7 @@ const prestamos = computed(() => db.prestamos.filter((p) => p.miembroId === sel.
     <Encabezado titulo="Estado de cuenta individual" :subtitulo="`${m.nombre} · C.I. ${m.cedula || '—'} · ${m.grado || ''}`" />
     <div class="grid g4" style="margin-bottom: 8px">
       <div class="kpi"><div class="lbl">Cuota mensual</div><div class="val">{{ usd(cuotas.cuota) }}</div></div>
-      <div class="kpi"><div class="lbl">Deuda por cuotas</div><div class="val" :style="{ color: cuotas.deuda ? 'var(--rojo)' : 'var(--verde)' }">{{ usd(cuotas.deuda) }}</div><div class="sub">{{ cuotas.atrasados }} mes(es) atrasado(s)</div></div>
+      <div class="kpi"><div class="lbl">Deuda por cuotas</div><div class="val" :style="{ color: cuotas.deuda ? 'var(--rojo)' : 'var(--verde)' }">{{ usd(cuotas.deuda) }}</div><div class="sub">{{ cuotas.atrasados }} mes(es) atrasado(s)<template v-if="cuotas.deuda && db.tasaHoy"> · hoy {{ bs(cuotas.deuda * db.tasaHoy.valor) }}</template></div></div>
       <div class="kpi"><div class="lbl">Saldo a favor</div><div class="val">{{ usd(cuotas.aFavor) }}</div></div>
       <div class="kpi"><div class="lbl">Por verificar</div><div class="val">{{ usd(cuotas.pendientesVerif) }}</div><div class="sub">pagos de cuota en revisión</div></div>
     </div>

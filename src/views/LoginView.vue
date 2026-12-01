@@ -93,7 +93,7 @@ async function demo() {
           <p v-if="db.modoServidor" class="muted" style="margin: 0">¿Primera vez? Use la pestaña «Primer ingreso».</p>
         </form>
         <form v-else class="grid" @submit.prevent="registrarse">
-          <p class="muted" style="margin: 0">Solo para miembros del Taller (y para el Tesorero y el Venerable Maestro la primera vez). Escriba la cédula y el correo que tiene registrados el Tesorero y elija su contraseña.</p>
+          <p class="muted" style="margin: 0">Solo para miembros del Taller (y para el Tesorero y el Venerable Maestro la primera vez). Escriba su cédula (debe ser miembro activo del Taller), el correo con el que entrará de ahora en adelante y elija su contraseña. Su correo quedará guardado en su ficha.</p>
           <label>Cédula <input v-model="reg.cedula" inputmode="numeric" required placeholder="Ej.: 12345678" /></label>
           <label>Correo <input v-model="reg.correo" type="email" required /></label>
           <label>Contraseña (mínimo 6 caracteres) <input v-model="reg.clave" type="password" autocomplete="new-password" required /></label>

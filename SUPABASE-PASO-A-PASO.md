@@ -4,7 +4,7 @@ Con Supabase los datos quedan en un servidor seguro y cada hermano entra desde s
 
 - **Tesorero y Venerable Maestro** ven y cambian todo, incluidas las hojas de contabilidad.
 - **Cada hermano** solo ve su ficha, sus capitaciones, sus pagos y sus préstamos, y solo puede registrar pagos y pedir préstamos a su nombre.
-- **Solo pueden crear cuenta** los hermanos de la lista blanca (cédula + correo registrados por el Tesorero) y los correos que usted autorice como Tesorero o Venerable.
+- **Solo pueden crear cuenta** los hermanos de la lista blanca (cédula de un miembro activo; el correo que usen queda guardado en su ficha) y los correos que usted autorice como Tesorero o Venerable.
 
 Estas reglas las aplica el servidor, no solo la pantalla: aunque alguien manipule la página, el servidor no le entrega datos ajenos.
 
@@ -41,7 +41,7 @@ El plan gratuito de Supabase alcanza de sobra para el Taller. Tiempo estimado: 2
 2. Deje **Email** activado.
 3. Recomendado: **desactive «Confirm email»** y guarde.
    - Si lo deja activado, cada hermano recibirá un correo para confirmar su cuenta. El correo gratuito de Supabase solo envía unos pocos mensajes por hora, y con 49 hermanos registrándose se quedarían esperando.
-   - La lista blanca ya exige cédula y correo correctos para registrarse.
+   - La lista blanca ya exige la cédula de un miembro activo, y cada cédula solo puede crear un acceso.
 
 ## 4. Copiar las dos claves del proyecto
 
@@ -60,14 +60,14 @@ El plan gratuito de Supabase alcanza de sobra para el Taller. Tiempo estimado: 2
 2. Ejecute `npm run dev` y abra la dirección que aparece.
 3. En **Primer ingreso** escriba su cédula, **el correo que puso como tesorero** y una contraseña.
 4. Al entrar por primera vez, la app sube sola al servidor los datos del Excel (miembros, 12 meses de movimientos, capital actual). Espere a que en su nombre, arriba a la izquierda, diga «en línea» (no «guardando…»).
-5. Vaya a **Miembros → Cargar correos en lote** y pegue la cédula y el correo de cada hermano.
+5. (Opcional) Ya no hace falta cargar correos: cada hermano entra con su cédula y su correo queda guardado solo. Revise en **Miembros** que todos tengan su cédula.
 
 ## 6. Publicar en Vercel
 
 1. En **vercel.com**, abra su proyecto → **Settings** → **Environment Variables**.
 2. Agregue `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con los mismos valores del paso 4.
 3. Vaya a **Deployments** → los tres puntos del último → **Redeploy**.
-4. Comparta el enlace de Vercel con los hermanos: cada uno entra por **Primer ingreso** con su cédula y su correo.
+4. Comparta el enlace de Vercel con los hermanos: cada uno entra por **Primer ingreso** con su cédula, el correo que quiera usar y su contraseña.
 
 ## Preguntas frecuentes
 

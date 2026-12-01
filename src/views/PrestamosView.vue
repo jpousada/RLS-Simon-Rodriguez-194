@@ -13,6 +13,24 @@ const aprobando = ref(null)
 const viendo = ref(null)
 const motivoRechazo = ref('')
 const error = ref('')
+const imprimir = () => window.print()
+const editando = ref(null)
+function abrirEditar(p) {
+  error.value = ''
+  editando.value = { id: p.id, monto: p.monto, motivo: p.motivo, nCuotas: p.nCuotas, frecuencia: p.frecuencia }
+}
+function guardarEdicion() {
+  error.value = ''
+  try {
+    const { id, ...c } = editando.value
+    db.editarSolicitud(id, c)
+    editando.value = null
+  } catch (e) { error.value = e.message }
+}
+function retirar(p) {
+  if (!window.confirm('¿Retirar esta solicitud de préstamo?')) return
+  try { db.retirarSolicitud(p.id) } catch (e) { error.value = e.message }
+}
 
 const lista = computed(() => {
   let l = db.prestamos
@@ -65,10 +83,11 @@ function rechazar() {
 </script>
 
 <template>
-  <div class="acciones" style="margin-bottom: 12px">
+  <div class="acciones no-print" style="margin-bottom: 12px">
     <h1 style="margin: 0">{{ esMiembro ? 'Mis préstamos' : 'Préstamos' }}</h1>
-    <button class="btn der" @click="nueva">+ Solicitar préstamo</button>
+    <div class="acciones der"><button class="btn sec" @click="imprimir">Imprimir / PDF</button><button class="btn" @click="nueva">+ Solicitar préstamo</button></div>
   </div>
+  <h1 class="solo-print">{{ esMiembro ? 'Mis préstamos · ' + (db.miembroActual?.nombre || '') : 'Préstamos' }}</h1>
 
   <div v-if="!esMiembro" class="grid g3" style="margin-bottom: 16px">
     <div class="kpi"><div class="lbl">Préstamos activos</div><div class="val">{{ resumen.n }}</div></div>
@@ -97,6 +116,7 @@ function rechazar() {
           <td>
             <button v-if="db.esTesorero && p.estado === 'solicitado'" class="btn sm" @click="abrirAprobar(p)">Revisar</button>
             <button v-else-if="e" class="btn sec sm" @click="viendo = p">Ver cuotas</button>
+            <span v-else-if="esMiembro && p.estado === 'solicitado'" class="acciones"><button class="btn sec sm" @click="abrirEditar(p)">Corregir</button><button class="btn peligro sm" @click="retirar(p)">Retirar</button></span>
           </td>
         </tr>
         <tr v-if="!lista.length"><td :colspan="esMiembro ? 7 : 8" class="vacio">No hay préstamos</td></tr>
@@ -118,6 +138,19 @@ function rechazar() {
       </div>
       <p class="muted">El Tesorero revisará la solicitud, definirá el interés (puede ser 0 %) y la garantía o fiador.</p>
       <div class="acciones"><button class="btn">Enviar solicitud</button></div>
+    </form>
+  </Modal>
+
+  <Modal v-if="editando" titulo="Corregir solicitud" @cerrar="editando = null">
+    <form class="grid" @submit.prevent="guardarEdicion">
+      <div v-if="error" class="aviso error">{{ error }}</div>
+      <label>Monto solicitado (USD) <input v-model="editando.monto" type="number" step="0.01" min="1" required /></label>
+      <label>Motivo <input v-model="editando.motivo" required /></label>
+      <div class="fila">
+        <label>Número de cuotas <input v-model="editando.nCuotas" type="number" min="1" max="60" required /></label>
+        <label>Frecuencia <select v-model="editando.frecuencia"><option v-for="(v, k) in FRECUENCIAS" :key="k" :value="k">{{ v }}</option></select></label>
+      </div>
+      <div class="acciones"><button class="btn">Guardar</button></div>
     </form>
   </Modal>
 

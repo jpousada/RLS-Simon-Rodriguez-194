@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { useDb, CONCEPTOS, METODOS } from '../stores/db'
+import { useDb, CONCEPTOS, METODOS, BANCOS } from '../stores/db'
 import { fecha, money, usd, bs, fechaHora, aCSV, descargar, hoy } from '../utils/format'
 import Estado from '../components/Estado.vue'
 import Adjunto from '../components/Adjunto.vue'
@@ -12,6 +12,22 @@ const detalle = ref(null)
 const motivo = ref('')
 const error = ref('')
 const confirmar = (m) => window.confirm(m)
+const imprimir = () => window.print()
+const esMiembro = db.rol === 'miembro'
+const puedeCorregir = (p) => p.estado === 'pendiente' && (db.esTesorero || p.miembroId === db.miembroActual?.id)
+const corrigiendo = ref(null)
+function abrirCorregir(p) {
+  error.value = ''
+  corrigiendo.value = { id: p.id, fecha: p.fecha, moneda: p.moneda, monto: p.monto, metodo: p.metodo, bancoOrigen: p.bancoOrigen, referencia: p.referencia || '', nota: p.nota || '' }
+}
+function guardarCorreccion() {
+  error.value = ''
+  try {
+    const { id, ...c } = corrigiendo.value
+    detalle.value = db.editarPago(id, c)
+    corrigiendo.value = null
+  } catch (e) { error.value = e.message }
+}
 
 const lista = computed(() => {
   let l = db.pagos
@@ -41,10 +57,11 @@ function exportar() {
 </script>
 
 <template>
-  <div class="acciones" style="margin-bottom: 12px">
+  <div class="acciones no-print" style="margin-bottom: 12px">
     <h1 style="margin: 0">{{ db.rol === 'miembro' ? 'Mis pagos' : 'Pagos de miembros' }}</h1>
-    <RouterLink to="/pagos/nuevo" class="btn der">+ Registrar pago</RouterLink>
+    <div class="acciones der"><button class="btn sec" @click="imprimir">Imprimir / PDF</button><RouterLink to="/pagos/nuevo" class="btn">+ Registrar pago</RouterLink></div>
   </div>
+  <h1 class="solo-print">{{ db.rol === 'miembro' ? 'Mis pagos · ' + (db.miembroActual?.nombre || '') : 'Pagos de miembros' }}</h1>
 
   <div class="card fila no-print">
     <label>Estado
@@ -72,7 +89,7 @@ function exportar() {
           <td class="n">{{ bs(p.tasa) }}</td>
           <td class="n">{{ usd(p.montoUSD) }}</td>
           <td><Estado :v="p.estado" /><div v-if="p.motivoRechazo" class="muted">{{ p.motivoRechazo }}</div></td>
-          <td><button class="btn sec sm" @click="detalle = p; error = ''">{{ db.esTesorero && p.estado === 'pendiente' ? 'Revisar' : 'Ver' }}</button></td>
+          <td><button class="btn sec sm" @click="detalle = p; corrigiendo = null; error = ''">{{ db.esTesorero && p.estado === 'pendiente' ? 'Revisar' : esMiembro && p.estado === 'pendiente' ? 'Ver / corregir' : 'Ver' }}</button></td>
         </tr>
         <tr v-if="!lista.length"><td colspan="9" class="vacio">No hay pagos con estos filtros</td></tr>
       </tbody>
@@ -101,10 +118,31 @@ function exportar() {
         <tr v-if="detalle.verificadoPor"><th>Revisado por</th><td>{{ detalle.verificadoPor }} {{ detalle.verificadoEn ? '· ' + fechaHora(detalle.verificadoEn) : '' }}</td></tr>
       </tbody>
     </table>
-    <div v-if="db.esTesorero" style="margin-top: 14px" class="grid">
+    <form v-if="corrigiendo" class="grid" style="margin-top: 14px" @submit.prevent="guardarCorreccion">
+      <h3>Corregir pago</h3>
+      <div class="fila">
+        <label>Fecha <input v-model="corrigiendo.fecha" type="date" :max="hoy()" required /></label>
+        <label>Moneda <select v-model="corrigiendo.moneda"><option value="Bs">Bolívares (Bs)</option><option value="USD">Dólares (USD)</option></select></label>
+        <label>Monto <input v-model="corrigiendo.monto" type="number" step="0.01" min="0.01" required /></label>
+      </div>
+      <div class="fila">
+        <label>Método <select v-model="corrigiendo.metodo"><option v-for="(v, k) in METODOS" :key="k" :value="k">{{ v }}</option></select></label>
+        <label>Banco de origen <select v-model="corrigiendo.bancoOrigen"><option v-for="b in BANCOS" :key="b" :value="b">{{ b }}</option></select></label>
+        <label>N.º de referencia <input v-model="corrigiendo.referencia" /></label>
+      </div>
+      <label>Nota <input v-model="corrigiendo.nota" /></label>
+      <div class="acciones"><button class="btn">Guardar corrección</button><button type="button" class="btn sec" @click="corrigiendo = null">Cancelar</button></div>
+    </form>
+    <div v-else-if="esMiembro && puedeCorregir(detalle)" class="acciones" style="margin-top: 14px">
+      <button class="btn sec" @click="abrirCorregir(detalle)">Corregir</button>
+      <button class="btn peligro" @click="confirmar('¿Borrar este pago? Aún no ha sido verificado.') && accion(() => db.eliminarPago(detalle.id))">Borrar</button>
+      <span class="muted">Puede corregirlo o borrarlo mientras el Tesorero no lo haya verificado.</span>
+    </div>
+    <div v-if="db.esTesorero && !corrigiendo" style="margin-top: 14px" class="grid">
       <template v-if="detalle.estado === 'pendiente'">
         <div class="acciones">
           <button class="btn ok" @click="accion(() => db.verificarPago(detalle.id))">Verificar pago</button>
+          <button class="btn sec" @click="abrirCorregir(detalle)">Corregir</button>
         </div>
         <div class="fila">
           <label>Motivo de rechazo <input v-model="motivo" placeholder="Ej.: referencia no aparece en el banco" /></label>

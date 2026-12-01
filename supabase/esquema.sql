@@ -4,10 +4,15 @@
 --
 -- Reglas:
 --   · Tesorero y Venerable Maestro: ven y modifican todo.
---   · Miembro: solo ve SUS datos (ficha, pagos, préstamos) y solo puede
---     registrar pagos «pendientes» y solicitar préstamos a su nombre.
---   · Solo se pueden registrar personas de la lista blanca (cédula + correo
---     de un miembro activo y habilitado) o de la lista de administradores.
+--   · Miembro: solo ve SUS datos (ficha, pagos, préstamos). Puede registrar
+--     pagos «pendientes» y solicitar préstamos a su nombre, corregir o borrar
+--     lo suyo mientras siga pendiente, y editar sus datos de contacto.
+--   · Asistencia y planchas: el Primer Vigilante llena la de los Compañeros y el
+--     Segundo Vigilante la de los Aprendices. Cada grado ve la suya; los Maestros
+--     y los administradores ven ambas.
+--   · Lista blanca: solo se registra quien tenga la cédula de un miembro activo
+--     y habilitado (el correo que use queda guardado en su ficha), o quien esté
+--     en la lista de administradores.
 -- ============================================================================
 
 -- ---------- Tablas ----------
@@ -36,6 +41,13 @@ create table if not exists public.cuentas (id text primary key, data jsonb not n
 create table if not exists public.ajustes (id text primary key, data jsonb not null, actualizado timestamptz default now());
 create table if not exists public.auditoria (id text primary key, data jsonb not null, usuario uuid default auth.uid(), creado timestamptz default now());
 
+-- Asistencia y planchas: una fila por tenida y por grado (Aprendiz o Compañero)
+create table if not exists public.asistencia (
+  id text primary key,
+  grado text not null check (grado in ('Aprendiz', 'Compañero')),
+  data jsonb not null,
+  actualizado timestamptz default now()
+);
 create index if not exists pagos_miembro on public.pagos (miembro_id);
 create index if not exists prestamos_miembro on public.prestamos (miembro_id);
 
@@ -61,15 +73,17 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ¿Puede registrarse esta persona? (se consulta antes de crear la cuenta)
+-- Lista blanca = cédula de un miembro activo y habilitado que aún no tenga acceso.
 create or replace function public.puede_registrarse(p_cedula text, p_correo text) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.lista_admin where correo = lower(trim(p_correo)))
       or exists (
         select 1 from public.miembros m
-        where lower(trim(m.data->>'correo')) = lower(trim(p_correo))
+        where norm_cedula(p_cedula) <> ''
           and norm_cedula(m.data->>'cedula') = norm_cedula(p_cedula)
           and coalesce((m.data->>'activo')::boolean, true)
           and coalesce((m.data->>'habilitado')::boolean, true)
+          and not exists (select 1 from public.perfiles pf where pf.miembro_id = m.id)
       )
 $$;
 
@@ -83,23 +97,37 @@ declare
   v_miembro record;
 begin
   select rol into v_admin from public.lista_admin where correo = v_correo;
-  select id, data->>'nombre' as nombre into v_miembro from public.miembros
-    where lower(trim(data->>'correo')) = v_correo
-      and coalesce((data->>'activo')::boolean, true)
-      and coalesce((data->>'habilitado')::boolean, true)
-      and (v_admin is not null or norm_cedula(data->>'cedula') = norm_cedula(v_cedula))
-    limit 1;
+  if v_admin is not null then
+    -- Administrador: se vincula a su ficha de miembro si se encuentra por correo o cédula
+    select id, data->>'nombre' as nombre into v_miembro from public.miembros
+      where lower(trim(data->>'correo')) = v_correo
+         or (norm_cedula(v_cedula) <> '' and norm_cedula(data->>'cedula') = norm_cedula(v_cedula))
+      limit 1;
+  else
+    -- Miembro: se busca solo por cédula (lista blanca)
+    select id, data->>'nombre' as nombre into v_miembro from public.miembros
+      where norm_cedula(v_cedula) <> ''
+        and norm_cedula(data->>'cedula') = norm_cedula(v_cedula)
+        and coalesce((data->>'activo')::boolean, true)
+        and coalesce((data->>'habilitado')::boolean, true)
+      limit 1;
+  end if;
   if v_admin is not null then
     insert into public.perfiles (user_id, correo, rol, miembro_id, nombre)
     values (new.id, v_correo, v_admin, v_miembro.id, coalesce(v_miembro.nombre, new.raw_user_meta_data->>'nombre'));
   elsif v_miembro.id is not null then
     if exists (select 1 from public.perfiles where miembro_id = v_miembro.id) then
-      raise exception 'Ya existe un acceso para este miembro';
+      raise exception 'Ya existe un acceso para esta cédula';
     end if;
     insert into public.perfiles (user_id, correo, rol, miembro_id, nombre)
     values (new.id, v_correo, 'miembro', v_miembro.id, v_miembro.nombre);
   else
-    raise exception 'No autorizado: la cédula y el correo no están en la lista de miembros del Taller';
+    raise exception 'No autorizado: la cédula no corresponde a un miembro activo del Taller';
+  end if;
+  -- El correo con el que se registró queda guardado en su ficha de miembro
+  if v_miembro.id is not null then
+    update public.miembros set data = jsonb_set(data, '{correo}', to_jsonb(v_correo)), actualizado = now()
+      where id = v_miembro.id;
   end if;
   return new;
 end $$;
@@ -120,6 +148,38 @@ language sql stable security definer set search_path = public as $$
   end
 $$;
 
+-- Grado y cargo de quien está conectado (según su ficha de miembro)
+create or replace function public.mi_grado() returns text
+language sql stable security definer set search_path = public as $$
+  select m.data->>'grado' from public.miembros m where m.id = public.mi_miembro()
+$$;
+create or replace function public.mi_cargo() returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce(m.data->>'cargo', '') from public.miembros m where m.id = public.mi_miembro()
+$$;
+-- Quién llena la asistencia de cada grado: Prim∴ Vig∴ → Compañeros, Seg∴ Vig∴ → Aprendices
+create or replace function public.puede_llenar_asistencia(p_grado text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.acceso_vigente() and (
+    (p_grado = 'Compañero' and public.mi_cargo() = 'primer_vigilante') or
+    (p_grado = 'Aprendiz' and public.mi_cargo() = 'segundo_vigilante'))
+$$;
+-- Quién ve la asistencia de cada grado: su Vigilante, los de ese grado, los Maestros y los administradores
+create or replace function public.puede_ver_asistencia(p_grado text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.es_admin() or (public.acceso_vigente() and (
+    public.mi_grado() = 'Maestro' or public.mi_grado() = p_grado or public.puede_llenar_asistencia(p_grado)))
+$$;
+-- Lista de hermanos activos de un grado (solo nombres), para quien puede ver esa asistencia
+create or replace function public.lista_grado(p_grado text) returns table (id text, nombre text)
+language sql stable security definer set search_path = public as $$
+  select m.id, m.data->>'nombre' from public.miembros m
+  where public.puede_ver_asistencia(p_grado)
+    and m.data->>'grado' = p_grado
+    and coalesce((m.data->>'activo')::boolean, true)
+  order by 2
+$$;
+
 -- ---------- Seguridad por fila (RLS) ----------
 alter table public.lista_admin enable row level security;
 alter table public.perfiles enable row level security;
@@ -132,6 +192,7 @@ alter table public.tasas enable row level security;
 alter table public.cuentas enable row level security;
 alter table public.ajustes enable row level security;
 alter table public.auditoria enable row level security;
+alter table public.asistencia enable row level security;
 
 do $$
 declare t text;
@@ -160,6 +221,13 @@ create policy admin_borra on public.perfiles for delete to authenticated using (
 create policy ver on public.miembros for select to authenticated
   using (public.es_admin() or (id = public.mi_miembro() and public.acceso_vigente()));
 create policy admin_escribe on public.miembros for all to authenticated using (public.es_admin()) with check (public.es_admin());
+-- El hermano puede editar SOLO sus datos de contacto; el resto de su ficha no cambia
+create or replace function public.campos_editables_miembro() returns text[]
+language sql immutable as $$ select array['telefono', 'direccion', 'profesion', 'fechaNacimiento', 'emergencia', 'actualizadoPor', 'actualizadoEn'] $$;
+create policy editar_mis_datos on public.miembros for update to authenticated
+  using (id = public.mi_miembro() and public.acceso_vigente())
+  with check (id = public.mi_miembro()
+    and (data - public.campos_editables_miembro()) = (select m.data - public.campos_editables_miembro() from public.miembros m where m.id = public.mi_miembro()));
 
 -- Pagos: el hermano ve los suyos y solo puede registrar pagos pendientes a su nombre
 create policy ver on public.pagos for select to authenticated
@@ -169,6 +237,12 @@ create policy registrar_propio on public.pagos for insert to authenticated
     and data->>'estado' = 'pendiente' and data->>'miembroId' = miembro_id));
 create policy admin_cambia on public.pagos for update to authenticated using (public.es_admin()) with check (public.es_admin());
 create policy admin_borra on public.pagos for delete to authenticated using (public.es_admin());
+-- El hermano corrige o borra sus pagos mientras sigan pendientes de verificar
+create policy corregir_propio on public.pagos for update to authenticated
+  using (miembro_id = public.mi_miembro() and public.acceso_vigente() and data->>'estado' = 'pendiente')
+  with check (miembro_id = public.mi_miembro() and data->>'estado' = 'pendiente' and data->>'miembroId' = miembro_id);
+create policy borrar_propio on public.pagos for delete to authenticated
+  using (miembro_id = public.mi_miembro() and public.acceso_vigente() and data->>'estado' = 'pendiente');
 
 -- Préstamos: el hermano ve los suyos y solo puede crear solicitudes a su nombre
 create policy ver on public.prestamos for select to authenticated
@@ -178,6 +252,21 @@ create policy solicitar_propio on public.prestamos for insert to authenticated
     and data->>'estado' = 'solicitado' and data->>'miembroId' = miembro_id));
 create policy admin_cambia on public.prestamos for update to authenticated using (public.es_admin()) with check (public.es_admin());
 create policy admin_borra on public.prestamos for delete to authenticated using (public.es_admin());
+-- El hermano corrige o retira su solicitud mientras no haya sido aprobada
+create policy corregir_propio on public.prestamos for update to authenticated
+  using (miembro_id = public.mi_miembro() and public.acceso_vigente() and data->>'estado' = 'solicitado')
+  with check (miembro_id = public.mi_miembro() and data->>'estado' = 'solicitado' and data->>'miembroId' = miembro_id);
+create policy borrar_propio on public.prestamos for delete to authenticated
+  using (miembro_id = public.mi_miembro() and public.acceso_vigente() and data->>'estado' = 'solicitado');
+
+-- Asistencia y planchas
+create policy ver on public.asistencia for select to authenticated using (public.puede_ver_asistencia(grado));
+create policy vigilante_agrega on public.asistencia for insert to authenticated
+  with check (public.puede_llenar_asistencia(grado) and data->>'grado' = grado);
+create policy vigilante_cambia on public.asistencia for update to authenticated
+  using (public.puede_llenar_asistencia(grado))
+  with check (public.puede_llenar_asistencia(grado) and data->>'grado' = grado);
+create policy vigilante_borra on public.asistencia for delete to authenticated using (public.puede_llenar_asistencia(grado));
 
 -- Auditoría: todos pueden anotar sus propias acciones; solo administradores la leen
 create policy anotar on public.auditoria for insert to authenticated with check (usuario = auth.uid());

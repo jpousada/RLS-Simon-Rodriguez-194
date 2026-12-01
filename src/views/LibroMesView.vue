@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDb } from '../stores/db'
-import { fecha, num, nombreMes, aCSV, descargar } from '../utils/format'
+import { fecha, num, nombreMes, aCSV, descargar, money, usd } from '../utils/format'
+import { CONCEPTOS } from '../stores/db'
 import { libroDelMes, mesesDelLibro } from '../utils/libro'
 import Encabezado from '../components/Encabezado.vue'
 import Firmas from '../components/Firmas.vue'
@@ -19,6 +20,7 @@ const acumulado = computed(() => {
   }
   return t
 })
+const porVerificar = computed(() => db.pagos.filter((p) => p.estado === 'pendiente' && p.fecha?.slice(0, 7) === ym.value).sort((a, b) => a.fecha.localeCompare(b.fecha)))
 const n = (v) => (v == null || v === 0 ? '' : num(v))
 const imprimir = () => window.print()
 function excel() {
@@ -64,6 +66,14 @@ function excel() {
       </table>
     </div>
     <p class="muted">USD equiv.: equivalencia en dólares a la tasa BCV del día de cada movimiento.</p>
+    <template v-if="porVerificar.length">
+      <h3>Pagos de miembros de este mes por verificar ({{ porVerificar.length }})</h3>
+      <p class="muted no-print">Los registraron los miembros. Entran a la hoja del mes cuando el Tesorero los verifica en «Pagos».</p>
+      <div class="tabla-wrap"><table>
+        <thead><tr><th>Fecha</th><th>Miembro</th><th>Concepto</th><th>Banco / Ref.</th><th class="n">Monto</th><th class="n">USD equiv.</th></tr></thead>
+        <tbody><tr v-for="p in porVerificar" :key="p.id"><td>{{ fecha(p.fecha) }}</td><td>{{ db.nombreMiembro(p.miembroId) }}</td><td>{{ CONCEPTOS[p.concepto] }}</td><td>{{ p.bancoOrigen }} {{ p.referencia ? '· ' + p.referencia : '' }}</td><td class="n">{{ money(p.monto, p.moneda) }}</td><td class="n">{{ usd(p.montoUSD) }}</td></tr></tbody>
+      </table></div>
+    </template>
     <Firmas />
   </div>
 </template>

@@ -21,7 +21,7 @@ const saldos = computed(() => db.cuentas.map((c) => ({ ...c, saldo: db.saldoCuen
 const egresos = computed(() => db.egresos.filter((e) => e.fecha >= desde.value && e.fecha <= hasta.value).sort((a, b) => b.fecha.localeCompare(a.fecha)))
 const ingresos = computed(() => db.ingresos.filter((e) => e.fecha >= desde.value && e.fecha <= hasta.value).sort((a, b) => b.fecha.localeCompare(a.fecha)))
 
-const tasaForm = computed(() => (form.value ? db.tasaDe(form.value.fecha) : null))
+const tasaForm = computed(() => (form.value ? db.tasaVigente(form.value.fecha) : null))
 const cuentasForm = computed(() => (form.value ? db.cuentas.filter((c) => c.moneda === form.value.moneda) : []))
 const equivForm = computed(() => {
   if (!form.value || !tasaForm.value || !(Number(form.value.monto) > 0)) return ''

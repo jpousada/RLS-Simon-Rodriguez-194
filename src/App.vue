@@ -23,6 +23,10 @@ const hojas = computed(() => (db.esTesorero ? [
   { to: '/libro/resumen-egresos', txt: 'Resumen egresos' },
 ] : []))
 watch(() => route.fullPath, () => (menuAbierto.value = false))
+// Tasa BCV automática: al entrar y luego cada 30 minutos (si entra un administrador, queda guardada)
+watch(() => db.rol, (r) => { if (r) db.actualizarTasaAuto() }, { immediate: true })
+setInterval(() => { if (db.rol) db.actualizarTasaAuto() }, 30 * 60 * 1000)
+const baseVacia = computed(() => db.modoServidor && db.esTesorero && !db.miembros.length)
 
 const enlaces = computed(() => {
   const r = db.rol
@@ -32,6 +36,8 @@ const enlaces = computed(() => {
     { to: '/pagos', txt: r === 'miembro' ? 'Mis pagos' : 'Pagos', roles: ['tesorero', 'venerable', 'miembro'] },
     { to: '/estado-cuenta', txt: 'Estado de cuenta', roles: ['tesorero', 'venerable', 'miembro'] },
     { to: '/prestamos', txt: r === 'miembro' ? 'Mis préstamos' : 'Préstamos', roles: ['tesorero', 'venerable', 'miembro'] },
+    ...(db.miembroActual ? [{ to: '/mis-datos', txt: 'Mis datos', roles: ['tesorero', 'venerable', 'miembro'] }] : []),
+    ...(db.puedeVerAsistencia('Compañero') || db.puedeVerAsistencia('Aprendiz') ? [{ to: '/asistencia', txt: 'Asistencia y planchas', roles: ['tesorero', 'venerable', 'miembro'] }] : []),
     { to: '/caja', txt: 'Ingresos y egresos', roles: ['tesorero', 'venerable'] },
     { to: '/tasas', txt: 'Tasa del día', roles: ['tesorero', 'venerable'] },
     { to: '/miembros', txt: 'Miembros', roles: ['tesorero', 'venerable'] },
@@ -58,8 +64,8 @@ async function salir() {
         <strong>Tesorería</strong>
         <span>R∴L∴S∴ Simón Rodríguez N.º 194</span>
       </div>
-      <div class="tasa-chip" :class="{ falta: !db.tasaHoy }" @click="db.esTesorero && router.push('/tasas')">
-        <template v-if="db.tasaHoy">Tasa hoy: {{ bs(db.tasaHoy.valor) }}</template>
+      <div class="tasa-chip" :class="{ falta: !db.tasaHoy }" :title="db.tasaHoy ? 'Fuente: ' + db.tasaHoy.fuente : ''" @click="db.esTesorero && router.push('/tasas')">
+        <template v-if="db.tasaHoy">BCV hoy: {{ bs(db.tasaHoy.valor) }}</template>
         <template v-else>Sin tasa hoy</template>
       </div>
     </header>
@@ -80,6 +86,7 @@ async function salir() {
     <div v-if="menuAbierto" class="velo no-print" @click="menuAbierto = false"></div>
     <main class="contenido">
       <div v-if="db.sync.error" class="aviso error no-print">{{ db.sync.error }}</div>
+      <div v-if="baseVacia && route.path !== '/configuracion'" class="aviso warn no-print">La base de datos está vacía: no hay miembros ni contabilidad cargados. Vaya a <RouterLink to="/configuracion">Configuración → Importar desde Excel</RouterLink> y cargue el libro «Contabilidad SR194».</div>
       <RouterView />
     </main>
   </div>

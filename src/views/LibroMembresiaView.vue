@@ -24,7 +24,9 @@ const filas = computed(() => db.miembros.map((m) => {
     const debe = Math.round((x.cuota - x.aplicado) * 100) / 100
     return debe > 0 ? { t: num(debe), c: x.estado === 'atrasado' ? 'debe' : 'pend', v: debe } : { t: 'A PLOMO', c: 'ok' }
   })
-  return { m, celdas, anterior: ant ? Math.round((ant.cuota - ant.aplicado) * 100) / 100 : 0, deuda: e.deuda }
+  // «Deuda de periodos pasados» = lo que venía de antes del Excel + lo pendiente de años anteriores al que se muestra
+  const previos = e.meses.filter((x) => x.mes === 'anterior' || x.mes < `${anio.value}-01`).reduce((s, x) => s + (x.cuota - x.aplicado), 0)
+  return { m, celdas, anterior: Math.round(previos * 100) / 100, deuda: e.deuda }
 }))
 const totales = computed(() => COLS.map((_, i) => filas.value.reduce((s, f) => s + (f.celdas[i].v || 0), 0)))
 const totalAnt = computed(() => filas.value.reduce((s, f) => s + f.anterior, 0))
