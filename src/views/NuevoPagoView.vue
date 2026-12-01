@@ -25,6 +25,7 @@ const f = ref({
 const verificarYa = ref(db.esTesorero)
 const error = ref('')
 const listo = ref(null)
+const envio = ref('')
 
 const tasa = computed(() => db.tasaVigente(f.value.fecha))
 if (!db.tasaVigente(hoy())) db.actualizarTasaAuto()
@@ -67,7 +68,15 @@ function enviar() {
     if (!f.value.bancoOrigen) throw new Error('Seleccione el banco de origen')
     if (!f.value.cuentaId) throw new Error('Seleccione la cuenta de la Logia donde se recibió el pago')
     const p = db.registrarPago({ ...f.value, prestamoId: f.value.concepto === 'prestamo' ? f.value.prestamoId : null })
-    if (verificarYa.value && db.esTesorero) db.verificarPago(p.id)
+    envio.value = ''
+    if (verificarYa.value && db.esTesorero) {
+      db.verificarPago(p.id)
+      envio.value = 'Enviando el recibo por correo…'
+      db.enviarRecibo(p.id).then((r) => { envio.value = r.ok ? `Recibo enviado a ${r.para}.` : `El recibo no se envió por correo: ${r.error}` })
+    } else {
+      envio.value = 'Enviando el aviso de pago recibido por correo…'
+      db.enviarAviso(p.id).then((r) => { envio.value = r.ok ? `Le enviamos a ${r.para} un aviso de pago recibido. Cuando el Tesorero lo verifique llegará el recibo formal.` : `El aviso no se envió por correo: ${r.error}` })
+    }
     listo.value = p
   } catch (e) {
     error.value = e.message
@@ -85,7 +94,9 @@ function otro() {
   <div v-if="listo" class="card">
     <div class="aviso ok">
       Pago registrado{{ listo.estado === 'verificado' ? ' y verificado' : '. Queda pendiente hasta que el Tesorero lo verifique' }}.
+      <span v-if="listo.recibo"> <RouterLink :to="'/recibo/' + listo.id">Ver recibo N.º {{ listo.recibo.numero }}</RouterLink></span>
     </div>
+    <div v-if="envio" class="aviso info">{{ envio }}</div>
     <p>Monto: <b>{{ listo.moneda === 'USD' ? usd(listo.monto) : bs(listo.monto) }}</b> · Tasa congelada del {{ fecha(listo.fecha) }}: <b>{{ bs(listo.tasa) }}</b> por dólar<br />
       Equivale a <b>{{ usd(listo.montoUSD) }}</b> / <b>{{ bs(listo.montoBs) }}</b></p>
     <div class="acciones">

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { useDb, normCedula } from '../stores/db'
+import { useDb, normCedula, usuarioVisible } from '../stores/db'
 import { usd, hoy, fecha, descargar } from '../utils/format'
 import { CARGOS, generarFormato, leerFormato } from '../utils/formatoMiembros'
 import Modal from '../components/Modal.vue'
@@ -76,6 +76,27 @@ function aplicarMasivo() {
   aviso.value = `Se guardaron ${n} correos. Esos miembros ya pueden usar «Primer ingreso».`
 }
 const aviso = ref('')
+// Acceso creado por el Tesorero/VM: usuario = cédula, clave inicial = cédula
+async function crearAcceso(m) {
+  aviso.value = ''
+  error.value = ''
+  if (!window.confirm(`¿Crear acceso para ${m.nombre}? Entrará con su cédula como usuario y como contraseña inicial.`)) return
+  try {
+    const ced = await db.crearAccesoCedula(m.id)
+    aviso.value = `Acceso creado para ${m.nombre}. Usuario: ${ced} · Contraseña: ${ced}. Al entrar por primera vez la página le pedirá una contraseña nueva. Entréguele estos datos en papel.`
+  } catch (e) { error.value = e.message }
+  window.scrollTo(0, 0)
+}
+async function restablecer(m) {
+  aviso.value = ''
+  error.value = ''
+  if (!window.confirm(`¿Restablecer la contraseña de ${m.nombre}? Volverá a ser su cédula y al entrar deberá elegir una nueva.`)) return
+  try {
+    const usuario = await db.restablecerAccesoCedula(m.id)
+    aviso.value = `Listo. ${m.nombre} entra con el usuario ${usuario} y su cédula (${normCedula(m.cedula)}) como contraseña; al entrar elegirá una nueva.`
+  } catch (e) { error.value = e.message }
+  window.scrollTo(0, 0)
+}
 const acceso = (m, u) => (m.activo === false ? 'inactivo' : m.habilitado === false ? 'bloqueado' : !m.cedula ? 'incompleto' : u ? 'con-acceso' : 'habilitado')
 const ETQ = { inactivo: ['Inactivo', 'b-neu'], bloqueado: ['No habilitado', 'b-mal'], incompleto: ['Falta cédula', 'b-esp'], 'con-acceso': ['Con acceso', 'b-ok'], habilitado: ['Habilitado', 'b-ok'] }
 const resumenLista = computed(() => {
@@ -131,6 +152,7 @@ async function crearCuenta() {
     </div>
   </div>
   <div v-if="aviso" class="aviso ok">{{ aviso }}</div>
+  <div v-if="error && !editando && !masivo && !formato" class="aviso error">{{ error }}</div>
   <div class="aviso info">
     <b>Lista blanca de acceso:</b> solo pueden crear su usuario los miembros activos y habilitados de esta lista. En «Primer ingreso» escriben su cédula; si coincide con la de aquí, eligen su correo y contraseña (el correo queda guardado en su ficha) y solo ven su propia cuenta.
     <br />{{ resumenLista.habilitados }} habilitados · {{ resumenLista.conAcceso }} ya crearon su acceso · {{ resumenLista.incompletos }} sin cédula
@@ -154,6 +176,11 @@ async function crearCuenta() {
           <td>
             <span class="badge" :class="ETQ[acceso(m, u)][1]">{{ ETQ[acceso(m, u)][0] }}</span>
             <button v-if="!db.modoServidor && !u && acceso(m, u) === 'habilitado'" class="btn sec sm" style="margin-top: 4px" @click="abrirCuenta(m)">Crear acceso</button>
+            <template v-if="db.modoServidor && db.esTesorero">
+              <div v-if="u" class="muted" style="font-size: .8rem">{{ usuarioVisible(u.usuario) }}<span v-if="u.claveTemporal"> · clave = cédula</span></div>
+              <button v-if="!u && acceso(m, u) === 'habilitado'" class="btn sec sm" style="margin-top: 4px" title="Para hermanos que no usan correo: entrará con su cédula como usuario y como clave inicial" @click="crearAcceso(m)">Crear acceso con cédula</button>
+              <button v-else-if="u && u.rol === 'miembro'" class="btn sec sm" style="margin-top: 4px" @click="restablecer(m)">Restablecer clave</button>
+            </template>
           </td>
           <td><button v-if="db.esTesorero" class="btn sec sm" @click="editando = { ...m }; error = ''">Editar</button></td>
         </tr>

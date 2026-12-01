@@ -7,7 +7,7 @@ const clave = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 // window.__SUPABASE_PRUEBA__ solo se usa en las pruebas automáticas
 export const supabase =
-  (typeof window !== 'undefined' && window.__SUPABASE_PRUEBA__) || (url && clave ? createClient(url, clave) : null)
+  (typeof window !== 'undefined' && window.__SUPABASE_PRUEBA__) || (url && clave ? createClient(url, clave, { auth: { detectSessionInUrl: false } }) : null)
 
 export const modoServidor = !!supabase
 
@@ -44,6 +44,9 @@ export function mensajeError(e) {
   if (/Ya existe un acceso/i.test(m)) return 'Ya existe un acceso para este miembro. Use «Entrar».'
   if (/already registered|already been registered/i.test(m)) return 'Ese correo ya tiene una cuenta. Use «Entrar».'
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Sin conexión con el servidor. Revise su internet.'
+  if (/same.*password|different from the old/i.test(m)) return 'La nueva contraseña debe ser distinta de la anterior.'
+  if (/rate limit|security purposes/i.test(m)) return 'Ya se envió un correo hace poco. Espere unos minutos y vuelva a intentarlo.'
+  if (/Primero cargue la c|Solo el Venerable|no tiene acceso todav|Las cuentas de administrador/i.test(m)) return m.replace(/^.*?(Primero|Solo|Este|Las)/, '$1')
   if (/Password should be/i.test(m)) return 'La contraseña debe tener al menos 6 caracteres.'
   return m
 }

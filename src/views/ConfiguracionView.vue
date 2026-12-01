@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { useDb, ROLES } from '../stores/db'
+import { useDb, ROLES, usuarioVisible } from '../stores/db'
 import { descargar, hoy, nombreMes, usd, bs, fecha } from '../utils/format'
 import { leerExcel } from '../utils/importarExcel'
 import Modal from '../components/Modal.vue'
@@ -190,7 +190,7 @@ function borrarTodo() {
       <p class="muted">Cuentas creadas en el servidor. Puede cambiar el rol de cada una y unirla con la ficha del hermano (así un administrador que también es Vigilante puede llenar la asistencia y ver «Mis datos»). Para que alguien entre como Tesorero o Venerable Maestro, agregue su correo abajo y pídale que use «Primer ingreso».</p>
       <div class="tabla-wrap"><table>
         <thead><tr><th>Correo</th><th>Nombre</th><th>Rol</th><th>Ficha de miembro</th></tr></thead>
-        <tbody><tr v-for="u in db.usuarios" :key="u.id"><td>{{ u.usuario }}</td><td>{{ u.nombre || (u.miembroId ? db.nombreMiembro(u.miembroId) : '—') }}</td>
+        <tbody><tr v-for="u in db.usuarios" :key="u.id"><td>{{ usuarioVisible(u.usuario) }}</td><td>{{ u.nombre || (u.miembroId ? db.nombreMiembro(u.miembroId) : '—') }}</td>
           <td><select :value="u.rol" :disabled="u.id === db.usuario.id" @change="cambiarRol(u, $event.target.value)"><option v-for="(v, k) in ROLES" :key="k" :value="k">{{ v }}</option></select></td>
           <td><select :value="u.miembroId || ''" @change="vincular(u, $event.target.value)"><option value="">Sin vincular</option><option v-for="m in [...db.miembros].sort((a, b) => a.nombre.localeCompare(b.nombre))" :key="m.id" :value="m.id">{{ m.nombre }}</option></select></td></tr></tbody>
       </table></div>

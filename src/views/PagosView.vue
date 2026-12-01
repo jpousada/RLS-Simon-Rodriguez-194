@@ -49,6 +49,16 @@ function accion(fn) {
   error.value = ''
   try { fn(); detalle.value = null; motivo.value = '' } catch (e) { error.value = e.message }
 }
+// Verificar y enviar el recibo al correo del hermano
+const avisoRecibo = ref(null)
+async function verificar(id) {
+  error.value = ''
+  try { db.verificarPago(id) } catch (e) { error.value = e.message; return }
+  detalle.value = null
+  avisoRecibo.value = { id, txt: 'Pago verificado. Enviando el recibo por correo…', tipo: 'info' }
+  const r = await db.enviarRecibo(id)
+  avisoRecibo.value = r.ok ? { id, txt: `Pago verificado. Recibo enviado a ${r.para}.`, tipo: 'ok' } : { id, txt: `Pago verificado. El recibo no se envió por correo: ${r.error}`, tipo: 'warn' }
+}
 function exportar() {
   const filas = [['Fecha', 'Miembro', 'Concepto', 'Método', 'Banco origen', 'Cuenta destino', 'Referencia', 'Moneda', 'Monto', 'Tasa', 'Equivalente USD', 'Equivalente Bs', 'Estado']]
   for (const p of lista.value) filas.push([fecha(p.fecha), db.nombreMiembro(p.miembroId), CONCEPTOS[p.concepto], METODOS[p.metodo], p.bancoOrigen, db.nombreCuenta(p.cuentaId), p.referencia, p.moneda, p.monto, p.tasa, p.montoUSD, p.montoBs, p.estado])
@@ -63,6 +73,7 @@ function exportar() {
   </div>
   <h1 class="solo-print">{{ db.rol === 'miembro' ? 'Mis pagos · ' + (db.miembroActual?.nombre || '') : 'Pagos de miembros' }}</h1>
 
+  <div v-if="avisoRecibo" class="aviso no-print" :class="avisoRecibo.tipo">{{ avisoRecibo.txt }} <RouterLink :to="'/recibo/' + avisoRecibo.id">Ver recibo</RouterLink></div>
   <div class="card fila no-print">
     <label>Estado
       <select v-model="filtro.estado"><option value="">Todos</option><option value="pendiente">Pendientes</option><option value="verificado">Verificados</option><option value="rechazado">Rechazados</option></select>
@@ -88,7 +99,7 @@ function exportar() {
           <td class="n">{{ money(p.monto, p.moneda) }}</td>
           <td class="n">{{ bs(p.tasa) }}</td>
           <td class="n">{{ usd(p.montoUSD) }}</td>
-          <td><Estado :v="p.estado" /><div v-if="p.motivoRechazo" class="muted">{{ p.motivoRechazo }}</div></td>
+          <td><Estado :v="p.estado" /><div v-if="p.motivoRechazo" class="muted">{{ p.motivoRechazo }}</div><RouterLink v-if="p.recibo" :to="'/recibo/' + p.id" class="no-print" style="display: block; font-size: .85rem">Recibo N.º {{ p.recibo.numero }}</RouterLink></td>
           <td><button class="btn sec sm" @click="detalle = p; corrigiendo = null; error = ''">{{ db.esTesorero && p.estado === 'pendiente' ? 'Revisar' : esMiembro && p.estado === 'pendiente' ? 'Ver / corregir' : 'Ver' }}</button></td>
         </tr>
         <tr v-if="!lista.length"><td colspan="9" class="vacio">No hay pagos con estos filtros</td></tr>
@@ -141,7 +152,7 @@ function exportar() {
     <div v-if="db.esTesorero && !corrigiendo" style="margin-top: 14px" class="grid">
       <template v-if="detalle.estado === 'pendiente'">
         <div class="acciones">
-          <button class="btn ok" @click="accion(() => db.verificarPago(detalle.id))">Verificar pago</button>
+          <button class="btn ok" @click="verificar(detalle.id)">Verificar pago</button>
           <button class="btn sec" @click="abrirCorregir(detalle)">Corregir</button>
         </div>
         <div class="fila">

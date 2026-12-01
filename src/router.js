@@ -1,11 +1,15 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useDb } from './stores/db'
+import { capturarEnlaceCorreo } from './utils/enlaceCorreo'
 
 const T = ['tesorero', 'venerable']
 const TA = ['tesorero', 'venerable']
 const TODOS = ['tesorero', 'venerable', 'miembro']
 
 const routes = [
+  { path: '/nueva-clave', component: () => import('./views/NuevaClaveView.vue'), meta: { publica: true } },
+  { path: '/recibo/:id', component: () => import('./views/ReciboView.vue'), meta: { roles: TODOS, titulo: 'Recibo de pago' } },
+  { path: '/cambiar-clave', component: () => import('./views/CambiarClaveView.vue'), meta: { roles: TODOS, titulo: 'Cambiar mi contraseña' } },
   { path: '/entrar', component: () => import('./views/LoginView.vue'), meta: { publica: true } },
   { path: '/', component: () => import('./views/InicioView.vue'), meta: { roles: TODOS, titulo: 'Inicio' } },
   { path: '/pagos', component: () => import('./views/PagosView.vue'), meta: { roles: TODOS, titulo: 'Pagos' } },
@@ -24,7 +28,8 @@ const routes = [
   { path: '/libro/resumen-egresos', component: () => import('./views/LibroEgresosView.vue'), meta: { roles: TA, titulo: 'Resumen de egresos' } },
   { path: '/libro/membresia', component: () => import('./views/LibroMembresiaView.vue'), meta: { roles: TA, titulo: 'Membresía' } },
   { path: '/libro/:ym(\\d{4}-\\d{2})', component: () => import('./views/LibroMesView.vue'), meta: { roles: TA, titulo: 'Contabilidad del mes' } },
-  { path: '/:pathMatch(.*)*', redirect: '/' },
+  // Rutas desconocidas → inicio (o la pantalla de nueva clave si viene del enlace del correo)
+  { path: '/:pathMatch(.*)*', redirect: (to) => (capturarEnlaceCorreo(to.fullPath) ? '/nueva-clave' : '/') },
 ]
 
 const router = createRouter({ history: createWebHashHistory(), routes })
@@ -34,6 +39,8 @@ router.beforeEach((to) => {
   if (!db.sesion) db.restaurarSesion()
   if (to.meta.publica) return true
   if (!db.usuario) return '/entrar'
+  // Clave inicial = cédula: primero debe poner una propia
+  if (db.perfil?.clave_temporal && to.path !== '/cambiar-clave') return '/cambiar-clave'
   if (to.meta.roles && !to.meta.roles.includes(db.rol)) return '/'
   return true
 })

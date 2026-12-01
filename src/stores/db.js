@@ -17,20 +17,8 @@ const CLAVE = 'tesoreria-srod194-v1'
 // Si el archivo no existe, la app arranca vacía y se puede importar desde Configuración.
 const DATOS_INICIALES = Object.values(import.meta.glob('../data/datos-logia.json', { eager: true, import: 'default' }))[0] || null
 
-export const CONCEPTOS = {
-  cuota: 'Capitación mensual',
-  capitacion: 'Capitación extraordinaria',
-  prestamo: 'Pago de préstamo',
-  donacion: 'Donación',
-  otro: 'Otro',
-}
-export const METODOS = {
-  transferencia: 'Transferencia',
-  pago_movil: 'Pago móvil',
-  efectivo: 'Efectivo',
-  zelle: 'Zelle',
-  otro: 'Otro',
-}
+import { CONCEPTOS, METODOS } from '../utils/recibo'
+export { CONCEPTOS, METODOS }
 // Mismas secciones que la hoja «Resumen egresos» del Excel
 export const CAT_EGRESO = {
   glrv: 'Obligaciones ante la GLRV (capitación, socorro mutuo, don gratuito, CMI)',
@@ -122,6 +110,10 @@ function fotoDe(lista, clave = 'id') {
   return new Map(lista.map((x) => [x[clave], JSON.stringify(x)]))
 }
 
+// Quien entra con su cédula (cuenta creada por el Tesorero/VM) usa este correo interno
+export const DOMINIO_CEDULA = '@sr194.example.com'
+export const correoDeAcceso = (u) => (String(u).includes('@') ? String(u).trim().toLowerCase() : normCedula(u) + DOMINIO_CEDULA)
+export const usuarioVisible = (correo) => (String(correo || '').endsWith(DOMINIO_CEDULA) ? 'Cédula ' + correo.replace(DOMINIO_CEDULA, '') : correo)
 export const useDb = defineStore('db', {
   // En modo servidor el estado arranca vacío y se llena al iniciar sesión
   state: () => ({ ...(modoServidor ? estadoInicial() : cargar()), sesion: null, perfil: null, sync: { guardando: false, error: '' }, tasaEnLinea: null }),
@@ -241,8 +233,8 @@ export const useDb = defineStore('db', {
       for (const [col, def] of Object.entries(TABLAS)) ultimoGuardado[col] = fotoDe(datos[col], def.clave || 'id')
       ultimoGuardado.ajustes = JSON.stringify({ config: this.config, meses: this.mesesCerrados })
       if (this.esTesorero) {
-        const { data } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre')
-        this.usuarios = (data || []).map((p) => ({ id: p.user_id, usuario: p.correo, nombre: p.nombre, rol: p.rol, miembroId: p.miembro_id, activo: true }))
+        const { data } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre, clave_temporal')
+        this.usuarios = (data || []).map((p) => ({ id: p.user_id, usuario: p.correo, nombre: p.nombre, rol: p.rol, miembroId: p.miembro_id, claveTemporal: p.clave_temporal, activo: true }))
       }
     },
     // Al abrir la app: recupera la sesión guardada por Supabase
@@ -254,7 +246,7 @@ export const useDb = defineStore('db', {
       }
     },
     async _abrirSesion(userId) {
-      const { data: perfil, error } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre').eq('user_id', userId).maybeSingle()
+      const { data: perfil, error } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre, clave_temporal').eq('user_id', userId).maybeSingle()
       if (error) throw error
       if (!perfil) throw new Error('Su cuenta no tiene permisos asignados. Comuníquese con el Tesorero.')
       this.perfil = perfil
@@ -363,9 +355,56 @@ export const useDb = defineStore('db', {
       const m = this.miembros.find((x) => x.id === miembroId)
       return !!m && m.activo !== false && m.habilitado !== false
     },
+    // «¿Olvidó su contraseña?»: Supabase envía al correo un enlace para poner una nueva
+    async pedirCambioClave(correo) {
+      if (!correo.includes('@')) throw new Error('Si entra con su cédula, pida al Tesorero o al Venerable Maestro que le restablezcan la clave (volverá a ser su cédula).')
+      if (!modoServidor) throw new Error('En modo local la contraseña la restablece el Tesorero en Configuración → Usuarios.')
+      const { error } = await supabase.auth.resetPasswordForEmail(correo.trim().toLowerCase(), { redirectTo: window.location.origin + window.location.pathname })
+      if (error) throw new Error(mensajeError(error))
+    },
+    // Pantalla de nueva clave: abre la sesión del enlace del correo y guarda la contraseña
+    async cambiarClaveConEnlace(datos, clave) {
+      if (!datos?.access_token) throw new Error('El enlace no es válido o ya se usó. Pida uno nuevo con «¿Olvidó su contraseña?».')
+      const { error: e1 } = await supabase.auth.setSession({ access_token: datos.access_token, refresh_token: datos.refresh_token })
+      if (e1) throw new Error('El enlace venció o ya se usó. Pida uno nuevo con «¿Olvidó su contraseña?».')
+      const { data, error } = await supabase.auth.updateUser({ password: clave })
+      if (error) throw new Error(mensajeError(error))
+      await this._abrirSesion(data.user.id)
+    },
+    // Acceso creado por el Tesorero/VM para hermanos sin correo: usuario y clave inicial = cédula
+    async crearAccesoCedula(miembroId) {
+      const { data, error } = await supabase.rpc('crear_acceso_cedula', { p_miembro: miembroId })
+      if (error) throw new Error(mensajeError(error))
+      await this.cargarUsuarios()
+      this.log('Crear acceso con cédula', this.nombreMiembro(miembroId))
+      this.guardar()
+      return data
+    },
+    async restablecerAccesoCedula(miembroId) {
+      const { data, error } = await supabase.rpc('restablecer_acceso_cedula', { p_miembro: miembroId })
+      if (error) throw new Error(mensajeError(error))
+      await this.cargarUsuarios()
+      this.log('Restablecer clave a la cédula', this.nombreMiembro(miembroId))
+      this.guardar()
+      return data
+    },
+    async cargarUsuarios() {
+      const { data } = await supabase.from('perfiles').select('user_id, correo, rol, miembro_id, nombre, clave_temporal')
+      this.usuarios = (data || []).map((p) => ({ id: p.user_id, usuario: p.correo, nombre: p.nombre, rol: p.rol, miembroId: p.miembro_id, claveTemporal: p.clave_temporal, activo: true }))
+    },
+    // Cambio de clave estando conectado (obligatorio si la clave es la cédula)
+    async cambiarMiClave(clave) {
+      if (!modoServidor) throw new Error('En modo local la contraseña la cambia el Tesorero en Configuración → Usuarios.')
+      const { error } = await supabase.auth.updateUser({ password: clave })
+      if (error) throw new Error(mensajeError(error))
+      await supabase.rpc('clave_cambiada', {})
+      if (this.perfil) this.perfil = { ...this.perfil, clave_temporal: false }
+      this.log('Cambio de contraseña')
+      this.guardar()
+    },
     async entrar(usuario, clave) {
       if (modoServidor) {
-        const { data, error } = await supabase.auth.signInWithPassword({ email: usuario.trim().toLowerCase(), password: clave })
+        const { data, error } = await supabase.auth.signInWithPassword({ email: correoDeAcceso(usuario), password: clave })
         if (error) throw new Error(mensajeError(error))
         try {
           await this._abrirSesion(data.user.id)
@@ -633,7 +672,34 @@ export const useDb = defineStore('db', {
       p.estado = 'verificado'
       p.verificadoPor = this.usuario?.usuario
       p.verificadoEn = new Date().toISOString()
+      // Recibo numerado (correlativo de la Tesorería)
+      if (!p.recibo) p.recibo = { numero: 1 + Math.max(0, ...this.pagos.map((x) => x.recibo?.numero || 0)), fecha: hoy() }
       this.commit('Verificar pago', `${this.nombreMiembro(p.miembroId)} · ref ${p.referencia || 'efectivo'}`)
+    },
+    // Correos al hermano (función api/recibo en Vercel, con el Gmail de la Logia):
+    // «aviso» al registrar el pago (pendiente) y «recibo» al verificarlo
+    enviarRecibo(id) { return this.enviarCorreoPago(id, 'recibo') },
+    enviarAviso(id) { return this.enviarCorreoPago(id, 'aviso') },
+    async enviarCorreoPago(id, tipo) {
+      const p = this.pagos.find((x) => x.id === id)
+      const estado = tipo === 'aviso' ? 'pendiente' : 'verificado'
+      if (!modoServidor || !p || p.estado !== estado) return { ok: false, error: 'Los correos funcionan en la página publicada.' }
+      const m = this.miembros.find((x) => x.id === p.miembroId) || (this.miembroActual?.id === p.miembroId ? this.miembroActual : null)
+      if (!m?.correo) return { ok: false, error: `${m?.nombre || 'El hermano'} no tiene correo en su ficha.${tipo === 'recibo' ? ' Puede imprimir el recibo y entregarlo.' : ''}` }
+      await this.sincronizar() // el pago debe estar guardado antes de enviar
+      try {
+        const { data } = await supabase.auth.getSession()
+        const r = await fetch('/api/recibo', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token || ''}` }, body: JSON.stringify({ pagoId: id, tipo }) })
+        const j = await r.json().catch(() => ({ error: r.status === 404 ? 'Falta la carpeta api en la página publicada.' : `Error ${r.status}` }))
+        if (!r.ok || j.error) return { ok: false, error: j.error || `Error ${r.status}` }
+        if (tipo === 'recibo') {
+          p.recibo = { ...(p.recibo || {}), enviadoA: j.para, enviadoEn: new Date().toISOString() }
+          this.commit('Enviar recibo', `N.º ${p.recibo.numero} · ${m.nombre} · ${j.para}`)
+        }
+        return { ok: true, para: j.para }
+      } catch (e) {
+        return { ok: false, error: mensajeError(e) }
+      }
     },
     rechazarPago(id, motivo) {
       const p = this.pagos.find((x) => x.id === id)

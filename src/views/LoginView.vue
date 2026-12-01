@@ -14,7 +14,8 @@ const clave2 = ref('')
 const nombre = ref('')
 const error = ref('')
 const cargando = ref(false)
-const modo = ref('entrar') // entrar | registro
+const modo = ref('entrar') // entrar | registro | recuperar
+const correoRec = ref('')
 const reg = ref({ cedula: '', correo: '', clave: '', clave2: '' })
 const logo = ref(true)
 const logoUrl = import.meta.env.BASE_URL + "logo-logia.jpg" // archivo en public/
@@ -41,6 +42,19 @@ async function entrar() {
   try {
     await db.entrar(usuario.value, clave.value)
     router.push('/')
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function recuperar() {
+  error.value = ''
+  info.value = ''
+  try {
+    await db.pedirCambioClave(correoRec.value)
+    info.value = `Si ${correoRec.value} tiene una cuenta, le llegará en unos minutos un correo para crear una nueva contraseña. Revise también la carpeta de spam.`
+    modo.value = 'entrar'
+    usuario.value = correoRec.value
   } catch (e) {
     error.value = e.message
   }
@@ -82,15 +96,22 @@ async function demo() {
       <div v-if="info" class="aviso ok">{{ info }}</div>
 
       <template v-if="!primeraVez">
+        <button v-if="db.modoServidor && modo !== 'recuperar'" type="button" class="btn sec" style="width: 100%; margin-bottom: 12px" @click="modo = 'recuperar'; error = ''; info = ''; correoRec = usuario">🔑 ¿Olvidó su contraseña?</button>
         <div class="tabs" style="margin-bottom: 12px">
           <button class="tab" :class="{ activo: modo === 'entrar' }" @click="modo = 'entrar'; error = ''">Entrar</button>
           <button class="tab" :class="{ activo: modo === 'registro' }" @click="modo = 'registro'; error = ''">Primer ingreso</button>
         </div>
         <form v-if="modo === 'entrar'" class="grid" @submit.prevent="entrar">
-          <label>{{ db.modoServidor ? 'Correo' : 'Cédula, correo o usuario' }} <input v-model="usuario" :type="db.modoServidor ? 'email' : 'text'" autocomplete="username" required /></label>
+          <label>{{ db.modoServidor ? 'Correo o cédula' : 'Cédula, correo o usuario' }} <input v-model="usuario" type="text" autocomplete="username" required /></label>
           <label>Contraseña <input v-model="clave" type="password" autocomplete="current-password" required /></label>
           <button class="btn">Entrar</button>
-          <p v-if="db.modoServidor" class="muted" style="margin: 0">¿Primera vez? Use la pestaña «Primer ingreso».</p>
+          <p v-if="db.modoServidor" class="muted" style="margin: 0">¿Primera vez? Use la pestaña «Primer ingreso». Si el Tesorero le creó el acceso, escriba su cédula en ambos campos.</p>
+        </form>
+        <form v-else-if="modo === 'recuperar'" class="grid" @submit.prevent="recuperar">
+          <p class="muted" style="margin: 0">Escriba el correo con el que entra a la página. Le enviaremos un enlace para crear una nueva contraseña. Si no tiene correo o no recuerda cuál usó, pida ayuda al Tesorero.</p>
+          <label>Correo <input v-model="correoRec" type="text" autocomplete="username" required /></label>
+          <button class="btn">Enviarme el enlace</button>
+          <a href="#" style="text-align: center" @click.prevent="modo = 'entrar'; error = ''">Volver a «Entrar»</a>
         </form>
         <form v-else class="grid" @submit.prevent="registrarse">
           <p class="muted" style="margin: 0">Solo para miembros del Taller (y para el Tesorero y el Venerable Maestro la primera vez). Escriba su cédula (debe ser miembro activo del Taller), el correo con el que entrará de ahora en adelante y elija su contraseña. Su correo quedará guardado en su ficha.</p>

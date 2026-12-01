@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { useDb, ROLES, CAMPOS_EDITABLES } from '../stores/db'
+import { useDb, ROLES, CAMPOS_EDITABLES, usuarioVisible } from '../stores/db'
 import { CARGOS } from '../utils/formatoMiembros'
 import { fecha, fechaHora } from '../utils/format'
 
@@ -38,7 +38,8 @@ function guardar() {
           <tr><th>Iniciación</th><td>{{ fecha(m.fechaIniciacion || '') || '—' }}</td></tr>
           <tr><th>Aumento de salario</th><td>{{ fecha(m.fechaAumento || '') || '—' }}</td></tr>
           <tr><th>Exaltación</th><td>{{ fecha(m.fechaExaltacion || '') || '—' }}</td></tr>
-          <tr><th>Correo de acceso</th><td>{{ db.usuario?.usuario || m.correo || '—' }}</td></tr>
+          <tr><th>Usuario para entrar</th><td>{{ usuarioVisible(db.usuario?.usuario) || m.correo || '—' }} <RouterLink v-if="db.modoServidor" to="/cambiar-clave" class="no-print" style="margin-left: 8px">Cambiar mi contraseña</RouterLink></td></tr>
+          <tr><th>Correo para avisos y recibos</th><td>{{ m.correo || 'Sin correo (pida al Tesorero que lo agregue)' }}</td></tr>
           <tr><th>Cargo en la página</th><td>{{ ROLES[db.rol] }}</td></tr>
           <tr v-if="m.fechaIngreso"><th>Fecha de ingreso</th><td>{{ fecha(m.fechaIngreso) }}</td></tr>
         </tbody>

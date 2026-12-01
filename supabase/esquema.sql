@@ -31,6 +31,8 @@ create table if not exists public.perfiles (
 );
 
 -- Cada colección guarda el registro completo en «data»; las columnas aparte sirven para los permisos
+-- v10: cuentas creadas por el Tesorero/VM con clave inicial = cédula (se obliga a cambiarla)
+alter table public.perfiles add column if not exists clave_temporal boolean not null default false;
 create table if not exists public.miembros (id text primary key, data jsonb not null, actualizado timestamptz default now());
 create table if not exists public.pagos (id text primary key, miembro_id text not null, data jsonb not null, actualizado timestamptz default now());
 create table if not exists public.prestamos (id text primary key, miembro_id text not null, data jsonb not null, actualizado timestamptz default now());
@@ -125,7 +127,7 @@ begin
     raise exception 'No autorizado: la cédula no corresponde a un miembro activo del Taller';
   end if;
   -- El correo con el que se registró queda guardado en su ficha de miembro
-  if v_miembro.id is not null then
+  if v_miembro.id is not null and v_correo not like '%@sr194.example.com' then
     update public.miembros set data = jsonb_set(data, '{correo}', to_jsonb(v_correo)), actualizado = now()
       where id = v_miembro.id;
   end if;
@@ -204,6 +206,73 @@ begin
   end if;
   return v_id;
 end $$;
+
+-- ---------- v10: acceso creado por el Tesorero o el Venerable Maestro ----------
+-- Para hermanos que no manejan computadora ni correo: entran con su cédula como usuario
+-- y su cédula como clave inicial; al primer ingreso la página les pide una clave nueva.
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
+create or replace function public.crear_acceso_cedula(p_miembro text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_m record;
+  v_ced text;
+  v_correo text;
+  v_id uuid := gen_random_uuid();
+begin
+  if not public.es_admin() then raise exception 'Solo el Venerable Maestro o el Tesorero pueden crear accesos'; end if;
+  select id, data->>'nombre' as nombre, data->>'cedula' as cedula into v_m from public.miembros where id = p_miembro;
+  if v_m.id is null then raise exception 'Miembro no encontrado'; end if;
+  v_ced := public.norm_cedula(v_m.cedula);
+  if v_ced = '' then raise exception 'Primero cargue la cédula del hermano en su ficha'; end if;
+  if exists (select 1 from public.perfiles where miembro_id = v_m.id) then raise exception 'Ya existe un acceso para esta cédula'; end if;
+  v_correo := v_ced || '@sr194.example.com';
+  if exists (select 1 from auth.users where lower(email) = v_correo) then raise exception 'Ya existe un acceso para esta cédula'; end if;
+  insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, recovery_token, email_change_token_new, email_change)
+  values ('00000000-0000-0000-0000-000000000000', v_id, 'authenticated', 'authenticated', v_correo,
+    crypt(v_ced, gen_salt('bf')), now(),
+    '{"provider":"email","providers":["email"]}', jsonb_build_object('cedula', v_ced, 'nombre', v_m.nombre), now(), now(),
+    '', '', '', '');
+  insert into auth.identities (provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+  values (v_id::text, v_id, jsonb_build_object('sub', v_id::text, 'email', v_correo, 'email_verified', true), 'email', now(), now(), now());
+  -- el disparador al_crear_usuario ya creó el perfil de miembro
+  update public.perfiles set clave_temporal = true where user_id = v_id;
+  return v_ced;
+end $$;
+
+-- Si el hermano olvida su clave: vuelve a ser su cédula (solo cuentas de miembros)
+create or replace function public.restablecer_acceso_cedula(p_miembro text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_p record;
+  v_ced text;
+begin
+  if not public.es_admin() then raise exception 'Solo el Venerable Maestro o el Tesorero pueden restablecer accesos'; end if;
+  select p.user_id, p.correo, p.rol into v_p from public.perfiles p where p.miembro_id = p_miembro limit 1;
+  if v_p.user_id is null then raise exception 'Este hermano no tiene acceso todavía'; end if;
+  if v_p.rol <> 'miembro' then raise exception 'Las cuentas de administrador cambian su clave con «¿Olvidó su contraseña?»'; end if;
+  select public.norm_cedula(data->>'cedula') into v_ced from public.miembros where id = p_miembro;
+  if coalesce(v_ced, '') = '' then raise exception 'Primero cargue la cédula del hermano en su ficha'; end if;
+  update auth.users set encrypted_password = crypt(v_ced, gen_salt('bf')), updated_at = now() where id = v_p.user_id;
+  update public.perfiles set clave_temporal = true where user_id = v_p.user_id;
+  return case when v_p.correo like '%@sr194.example.com' then v_ced else v_p.correo end;
+end $$;
+
+-- El hermano ya puso su clave nueva
+create or replace function public.clave_cambiada() returns void
+language sql security definer set search_path = public as $$
+  update public.perfiles set clave_temporal = false where user_id = auth.uid();
+$$;
+
+revoke execute on function public.crear_acceso_cedula(text) from public, anon;
+revoke execute on function public.restablecer_acceso_cedula(text) from public, anon;
+revoke execute on function public.clave_cambiada() from public, anon;
+grant execute on function public.crear_acceso_cedula(text) to authenticated;
+grant execute on function public.restablecer_acceso_cedula(text) to authenticated;
+grant execute on function public.clave_cambiada() to authenticated;
 
 -- ---------- Seguridad por fila (RLS) ----------
 alter table public.lista_admin enable row level security;
