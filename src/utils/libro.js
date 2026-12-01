@@ -8,6 +8,9 @@ export function mesesDelLibro(db) {
   const fin = mes(hoy()) > (fechas.at(-1) ? mes(fechas.at(-1)) : '') ? mes(hoy()) : mes(fechas.at(-1))
   const r = []
   for (let ym = ini; ym <= fin; ym = addMonths(ym + '-01', 1).slice(0, 7)) r.push(ym)
+  // Si hay hermanos que ya pagaron el mes siguiente, su hoja aparece desde ya (aunque el mes no haya empezado)
+  const sig = addMonths(fin + '-01', 1).slice(0, 7)
+  if (pagadosPorAdelantado(db, sig).filas.length) r.push(sig)
   return r
 }
 
