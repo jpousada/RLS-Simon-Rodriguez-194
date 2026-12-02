@@ -3,9 +3,9 @@
 // Se descarga ya lleno con los miembros actuales; el Tesorero lo completa y lo sube.
 import { normCedula, normTexto } from './format.js'
 
-export const CARGOS = { '': '', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante' }
+export const CARGOS = { '': '', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario' }
 const GRADOS = ['Aprendiz', 'Compañero', 'Maestro']
-const COLUMNAS = ['Cédula', 'Nombre', 'Grado (Aprendiz / Compañero / Maestro)', 'Cargo (Primer Vigilante / Segundo Vigilante / vacío)', 'Fecha de iniciación (dd/mm/aaaa)', 'Fecha de aumento de salario (dd/mm/aaaa)', 'Fecha de exaltación (dd/mm/aaaa)', 'Teléfono', 'Correo']
+const COLUMNAS = ['Cédula', 'Nombre', 'Grado (Aprendiz / Compañero / Maestro)', 'Cargo (Primer Vigilante / Segundo Vigilante / Secretario / vacío)', 'Fecha de iniciación (dd/mm/aaaa)', 'Fecha de aumento de salario (dd/mm/aaaa)', 'Fecha de exaltación (dd/mm/aaaa)', 'Teléfono', 'Correo']
 
 const aDMY = (iso) => (iso ? iso.split('-').reverse().join('/') : '')
 

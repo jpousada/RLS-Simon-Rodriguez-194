@@ -144,11 +144,11 @@ async function crearCuenta() {
 <template>
   <div class="acciones" style="margin-bottom: 12px">
     <h1 style="margin: 0">Miembros</h1>
-    <div v-if="db.esTesorero" class="acciones der">
+    <div v-if="db.puede('miembros', 'crear') || db.puede('miembros', 'editar')" class="acciones der">
       <button class="btn sec" @click="bajarFormato">Descargar formato de fichas</button>
-      <label class="btn sec" style="cursor: pointer">Subir formato de fichas <input type="file" accept=".xlsx,.xls" style="display: none" @change="subirFormato" /></label>
-      <button class="btn sec" @click="masivo = { texto: '' }">Cargar correos en lote</button>
-      <button class="btn" @click="nuevo">+ Agregar miembro</button>
+      <label v-if="db.puede('miembros', 'crear') && db.puede('miembros', 'editar')" class="btn sec" style="cursor: pointer">Subir formato de fichas <input type="file" accept=".xlsx,.xls" style="display: none" @change="subirFormato" /></label>
+      <button v-if="db.puede('miembros', 'editar')" class="btn sec" @click="masivo = { texto: '' }">Cargar correos en lote</button>
+      <button v-if="db.puede('miembros', 'crear')" class="btn" @click="nuevo">+ Agregar miembro</button>
     </div>
   </div>
   <div v-if="aviso" class="aviso ok">{{ aviso }}</div>
@@ -182,7 +182,7 @@ async function crearCuenta() {
               <button v-else-if="u && u.rol === 'miembro'" class="btn sec sm" style="margin-top: 4px" @click="restablecer(m)">Restablecer clave</button>
             </template>
           </td>
-          <td><button v-if="db.esTesorero" class="btn sec sm" @click="editando = { ...m }; error = ''">Editar</button></td>
+          <td><button v-if="db.puede('miembros', 2)" class="btn sec sm" @click="editando = { ...m }; error = ''">Editar</button></td>
         </tr>
         <tr v-if="!lista.length"><td colspan="8" class="vacio">No hay miembros registrados</td></tr>
       </tbody>
@@ -214,7 +214,7 @@ async function crearCuenta() {
       </div>
       <div class="fila">
         <label>Cargo
-          <select v-model="editando.cargo"><option value="">Ninguno</option><option value="primer_vigilante">Primer Vigilante</option><option value="segundo_vigilante">Segundo Vigilante</option></select>
+          <select v-model="editando.cargo"><option value="">Ninguno</option><option value="primer_vigilante">Primer Vigilante</option><option value="segundo_vigilante">Segundo Vigilante</option><option value="secretario">Secretario</option></select>
         </label>
         <label>Fecha de iniciación <input v-model="editando.fechaIniciacion" type="date" /></label>
       </div>

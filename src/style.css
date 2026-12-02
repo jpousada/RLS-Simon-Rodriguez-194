@@ -159,3 +159,6 @@ table.libro th { white-space: nowrap; }
 @media print { @page { size: landscape; } }
 .solo-print { display: none; }
 @media print { .solo-print { display: block; } }
+
+/* Convocatorias: hoja vertical aunque el resto se imprima apaisado */
+@page convocatoria { size: portrait; margin: 16mm; }

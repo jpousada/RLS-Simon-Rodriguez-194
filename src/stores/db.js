@@ -53,7 +53,7 @@ export const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual
 // Administrador = acceso total (Tesorero y Venerable Maestro). Usuario = cada hermano, solo lo suyo.
 export const ROLES = { tesorero: 'Administrador (Tesorero)', venerable: 'Administrador (Venerable Maestro)', miembro: 'Miembro' }
 // Datos que cada miembro puede editar de su propia ficha (igual que en supabase/esquema.sql)
-const CARGOS_NOMBRE = { primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante' }
+const CARGOS_NOMBRE = { primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario' }
 export const CAMPOS_EDITABLES = { telefono: 'Teléfono', direccion: 'Dirección', profesion: 'Profesión u oficio', fechaNacimiento: 'Fecha de nacimiento', emergencia: 'Contacto de emergencia' }
 
 export { normCedula, normTexto } from '../utils/format'
@@ -93,6 +93,8 @@ function estadoInicial() {
     ingresos: [],
     egresos: [],
     prestamos: [],
+    permisos: [],
+    tenidas: [],
     mesesCerrados: [],
     auditoria: [],
   }
@@ -114,6 +116,27 @@ function fotoDe(lista, clave = 'id') {
 export const DOMINIO_CEDULA = '@sr194.example.com'
 export const correoDeAcceso = (u) => (String(u).includes('@') ? String(u).trim().toLowerCase() : normCedula(u) + DOMINIO_CEDULA)
 export const usuarioVisible = (correo) => (String(correo || '').endsWith(DOMINIO_CEDULA) ? 'Cédula ' + correo.replace(DOMINIO_CEDULA, '') : correo)
+// Pantallas que se pueden asignar en «Roles y permisos» (lo personal de cada hermano sigue abierto a todos)
+// Cada pantalla dice qué permite cada permiso; si falta uno (por ejemplo «crear» en Reportes), no se ofrece.
+export const VISTAS = {
+  pagos: { nombre: 'Pagos de los hermanos', ver: 'ver los pagos de todos', crear: 'registrar pagos a nombre de otro hermano', editar: 'corregir, verificar (envía el recibo) y rechazar', borrar: 'eliminar pagos' },
+  prestamos: { nombre: 'Préstamos de los hermanos', ver: 'ver todos los préstamos', crear: 'registrar préstamos a nombre de otro hermano', editar: 'aprobar y rechazar', borrar: 'eliminar préstamos' },
+  miembros: { nombre: 'Miembros (fichas)', ver: 'ver las fichas de todos', crear: 'agregar fichas nuevas', editar: 'modificar fichas', borrar: 'eliminar fichas' },
+  caja: { nombre: 'Ingresos y egresos', ver: 'ver los movimientos de caja', crear: 'registrar ingresos y egresos', editar: 'modificar y aprobar movimientos', borrar: 'eliminar movimientos' },
+  tasas: { nombre: 'Tasa del día', ver: 'ver el historial de tasas', crear: 'cargar la tasa de un día nuevo', editar: 'corregir una tasa ya cargada', borrar: 'eliminar tasas' },
+  libro: { nombre: 'Libro contable', ver: 'ver las hojas de Contabilidad de cada mes, Membresía y Resúmenes' },
+  reportes: { nombre: 'Reportes', ver: 'ver e imprimir los reportes diarios, semanales y mensuales' },
+  auditoria: { nombre: 'Auditoría', ver: 'ver quién hizo cada cambio' },
+  secretaria: { nombre: 'Secretaría (tenidas y convocatorias)', ver: 'ver las tenidas y su lista de asistencia', crear: 'crear tenidas nuevas', editar: 'modificar la convocatoria, el membrete y marcar la asistencia', borrar: 'eliminar tenidas', nota: 'El Secretario y el Venerable Maestro ya la tienen completa; al Tesorero se le puede asignar aquí.' },
+  asistencia: { nombre: 'Asistencia y planchas (todos los grados)', ver: 'ver la asistencia de todos los grados', crear: 'registrar tenidas', editar: 'modificar tenidas y planchas', borrar: 'eliminar tenidas', nota: 'Los Vigilantes ya tienen la de su grado.' },
+}
+export const ACCIONES = ['ver', 'crear', 'editar', 'borrar']
+export const NOMBRE_ACCION = { ver: 'Ver', crear: 'Crear', editar: 'Editar', borrar: 'Borrar' }
+// Permisos guardados en la v11 (un solo nivel) → permisos de la v12
+const DE_NIVEL = { ver: ['ver'], editar: ['ver', 'crear', 'editar'], borrar: ['ver', 'crear', 'editar', 'borrar'] }
+export const accionesDePermiso = (x) => (x?.acciones?.length ? x.acciones : DE_NIVEL[x?.nivel] || [])
+const NUM_ACCION = { 1: 'ver', 2: 'editar', 3: 'borrar' }
+
 export const useDb = defineStore('db', {
   // En modo servidor el estado arranca vacío y se llena al iniciar sesión
   state: () => ({ ...(modoServidor ? estadoInicial() : cargar()), sesion: null, perfil: null, sync: { guardando: false, error: '' }, tasaEnLinea: null }),
@@ -135,6 +158,28 @@ export const useDb = defineStore('db', {
     },
     puedeVer() {
       return this.esTesorero
+    },
+    // Roles y permisos: lo que el usuario puede hacer en una pantalla (ver, crear, editar, borrar).
+    // VM y Tesorero: todo, salvo la Secretaría, que el Tesorero solo tiene si se la asignan.
+    accionesDe() {
+      return (vista) => {
+        if (this.esTesorero && !(vista === 'secretaria' && this.rol === 'tesorero')) return ACCIONES
+        const mid = this.usuario?.miembroId
+        if (!mid) return []
+        const set = new Set()
+        for (const x of this.permisos.filter((p) => p.miembroId === mid && p.vista === vista)) for (const a of accionesDePermiso(x)) set.add(a)
+        if (set.size) set.add('ver')
+        // El Secretario (cargo en su ficha) maneja la Secretaría y marca la asistencia de todos los grados
+        if (this.miCargo === 'secretario') {
+          if (vista === 'secretaria') ACCIONES.forEach((a) => set.add(a))
+          if (vista === 'asistencia') ['ver', 'crear', 'editar'].forEach((a) => set.add(a))
+        }
+        return [...set]
+      }
+    },
+    // puede('caja') = ver; puede('caja', 'crear'); también acepta 1 = ver, 2 = editar, 3 = borrar
+    puede() {
+      return (vista, accion = 'ver') => this.accionesDe(vista).includes(NUM_ACCION[accion] || accion)
     },
     miembroActual() {
       return this.miembros.find((m) => m.id === this.usuario?.miembroId) || null
@@ -215,9 +260,12 @@ export const useDb = defineStore('db', {
     },
     async cargarDelServidor() {
       const datos = {}
+      // Primero los permisos: deciden qué más se carga
+      const { data: perms } = await supabase.from('permisos').select('id, miembro_id, vista, nivel, acciones')
+      this.permisos = (perms || []).map((x) => ({ id: x.id, miembroId: x.miembro_id, vista: x.vista, acciones: accionesDePermiso(x) }))
       for (const [col, def] of Object.entries(TABLAS)) {
-        if (col === 'auditoria' && !this.esTesorero) { datos[col] = []; continue }
-        if ((col === 'ingresos' || col === 'egresos') && !this.esTesorero) { datos[col] = []; continue }
+        if (col === 'auditoria' && !this.puede('auditoria')) { datos[col] = []; continue }
+        if ((col === 'ingresos' || col === 'egresos') && !['caja', 'libro', 'reportes'].some((v) => this.puede(v))) { datos[col] = []; continue }
         datos[col] = (await leerTabla(def.tabla)).map((f) => f.data)
       }
       const aj = Object.fromEntries((await leerTabla('ajustes')).map((f) => [f.id, f.data]))
@@ -402,6 +450,26 @@ export const useDb = defineStore('db', {
       this.log('Cambio de contraseña')
       this.guardar()
     },
+    // «Roles y permisos»: el VM o el Tesorero asignan a un hermano lo que puede hacer en una pantalla ([] = quitar)
+    async asignarPermiso(miembroId, vista, acciones) {
+      if (!this.esTesorero) throw new Error('Solo el Venerable Maestro o el Tesorero asignan permisos')
+      if (!VISTAS[vista]) throw new Error('Pantalla desconocida')
+      acciones = ACCIONES.filter((a) => (acciones || []).includes(a) && VISTAS[vista][a])
+      if (acciones.length && !acciones.includes('ver')) acciones.unshift('ver')
+      const id = `${miembroId}:${vista}`
+      const antes = this.permisos.find((x) => x.miembroId === miembroId && x.vista === vista)
+      if (modoServidor) {
+        const r = acciones.length
+          ? await supabase.from('permisos').upsert([{ id: antes?.id || id, miembro_id: miembroId, vista, nivel: null, acciones }])
+          : await supabase.from('permisos').delete().eq('miembro_id', miembroId).eq('vista', vista)
+        if (r.error) throw new Error(mensajeError(r.error))
+      }
+      this.permisos = this.permisos.filter((x) => !(x.miembroId === miembroId && x.vista === vista))
+      if (acciones.length) this.permisos.push({ id: antes?.id || id, miembroId, vista, acciones })
+      const txt = (l) => (l.length ? l.map((a) => NOMBRE_ACCION[a]).join(', ') : 'sin acceso')
+      this.log('Roles y permisos', `${this.nombreMiembro(miembroId)} · ${VISTAS[vista].nombre}: ${txt(acciones)}${antes ? ` (antes: ${txt(accionesDePermiso(antes))})` : ''}`)
+      this.guardar()
+    },
     async entrar(usuario, clave) {
       if (modoServidor) {
         const { data, error } = await supabase.auth.signInWithPassword({ email: correoDeAcceso(usuario), password: clave })
@@ -466,7 +534,7 @@ export const useDb = defineStore('db', {
         await supabase.auth.signOut()
         this.perfil = null
         const base = estadoInicial()
-        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios', 'asistencia']) st[k] = [] ; st.cuentas = base.cuentas })
+        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios', 'asistencia', 'permisos', 'tenidas']) st[k] = [] ; st.cuentas = base.cuentas })
         for (const k in ultimoGuardado) delete ultimoGuardado[k]
         return
       }
@@ -513,19 +581,87 @@ export const useDb = defineStore('db', {
       return n
     },
 
+    // ---------- Secretaría: tenidas, convocatorias y asistencia ----------
+    guardarTenida(t) {
+      if (t.id && !this.puede('secretaria', 'editar')) throw new Error('No tiene permiso para modificar tenidas')
+      if (!t.id && !this.puede('secretaria', 'crear')) throw new Error('No tiene permiso para crear tenidas')
+      if (!t.dia) throw new Error('Indique el día de la tenida')
+      if (!t.motivo?.trim()) throw new Error('Indique el motivo de la tenida')
+      const anio = (t.fechaEmision || hoy()).slice(0, 4)
+      if (t.id) {
+        const i = this.tenidas.findIndex((x) => x.id === t.id)
+        this.tenidas[i] = { ...this.tenidas[i], ...t, anio, editadoPor: this.usuario?.usuario, editadoEn: new Date().toISOString() }
+        this.commit('Editar tenida', `SR N.º ${t.numero}-${anio} · ${t.motivo}`)
+        return this.tenidas[i]
+      }
+      const numero = Number(t.numero) || 1 + Math.max(0, ...this.tenidas.filter((x) => x.anio === anio).map((x) => Number(x.numero) || 0))
+      const nueva = { ...t, numero, anio, id: uid(), creadoPor: this.usuario?.usuario, creadoEn: new Date().toISOString() }
+      this.tenidas.push(nueva)
+      this.commit('Crear tenida', `SR N.º ${numero}-${anio} · ${t.motivo}`)
+      return nueva
+    },
+    eliminarTenida(id) {
+      if (!this.puede('secretaria', 3)) throw new Error('No tiene permiso para eliminar tenidas')
+      const t = this.tenidas.find((x) => x.id === id)
+      this.tenidas = this.tenidas.filter((x) => x.id !== id)
+      this.commit('Eliminar tenida', t ? `SR N.º ${t.numero}-${t.anio}` : id)
+    },
+    guardarMembrete(datos) {
+      if (!this.puede('secretaria', 'editar')) throw new Error('No tiene permiso para cambiar el membrete')
+      const i = this.tenidas.findIndex((x) => x.id === '_membrete')
+      const m = { ...(i >= 0 ? this.tenidas[i] : {}), ...datos, id: '_membrete', tipo: 'membrete' }
+      if (i >= 0) this.tenidas[i] = m
+      else this.tenidas.push(m)
+      this.commit('Membrete y firma de convocatorias')
+    },
+    // El Secretario marca quién asistió; queda escrito en la asistencia de cada grado
+    // (la que ven y completan los Vigilantes con las planchas). No se tocan las planchas.
+    marcarAsistenciaTenida(tenidaId, marcas) {
+      if (!this.puede('secretaria', 'editar')) throw new Error('No tiene permiso para marcar la asistencia')
+      const t = this.tenidas.find((x) => x.id === tenidaId)
+      if (!t) throw new Error('Tenida no encontrada')
+      let n = 0
+      for (const grado of ['Maestro', 'Compañero', 'Aprendiz']) {
+        const lista = this.miembros.filter((m) => m.activo !== false && m.grado === grado).sort((a, b) => a.nombre.localeCompare(b.nombre))
+        if (!lista.length) continue
+        let reg = this.asistencia.find((a) => a.grado === grado && a.tenidaId === tenidaId)
+          || this.asistencia.find((a) => a.grado === grado && !a.tenidaId && a.fecha === t.dia)
+        const previos = new Map((reg?.registros || []).map((r) => [r.miembroId, r]))
+        const registros = lista.map((m) => ({ entregada: false, leida: false, plancha: '', ...(previos.get(m.id) || {}), miembroId: m.id, nombre: m.nombre, asistio: !!marcas[m.id] }))
+        for (const [id, r] of previos) if (!registros.some((x) => x.miembroId === id)) registros.push({ ...r, asistio: !!marcas[id] })
+        n += registros.filter((r) => r.asistio).length
+        const datos = { grado, fecha: t.dia, tema: reg?.tema || t.motivo, tenidaId, registros, marcadoPor: this.usuario?.usuario, marcadoEn: new Date().toISOString() }
+        if (reg) {
+          const i = this.asistencia.findIndex((a) => a.id === reg.id)
+          this.asistencia[i] = { ...reg, ...datos }
+        } else {
+          this.asistencia.push({ ...datos, id: uid(), creadoPor: this.usuario?.usuario, creadoEn: new Date().toISOString() })
+        }
+      }
+      this.commit('Asistencia de tenida (Secretaría)', `SR N.º ${t.numero}-${t.anio} · ${n} asistentes`)
+      return n
+    },
+    // Lo marcado para una tenida (todos los grados que el usuario puede ver)
+    marcasDeTenida(tenidaId) {
+      const marcas = {}
+      for (const a of this.asistencia.filter((x) => x.tenidaId === tenidaId)) for (const r of a.registros || []) if (r.asistio) marcas[r.miembroId] = true
+      return marcas
+    },
+
     // ---------- Asistencia y planchas ----------
     // Prim∴ Vig∴ llena la de Compañeros; Seg∴ Vig∴ la de Aprendices (igual que en supabase/esquema.sql)
-    puedeLlenarAsistencia(grado) {
-      // El Venerable Maestro y el Tesorero (administradores) pueden llenar ambos grados sin más pasos
-      if (this.esTesorero) return grado === 'Compañero' || grado === 'Aprendiz'
+    // accion: 'crear' (registrar tenida), 'editar' (modificar) o 'borrar'; sin acción: cualquiera de las tres
+    puedeLlenarAsistencia(grado, accion) {
+      // El Venerable Maestro, el Tesorero y quien tenga el permiso pueden llenar todos los grados
+      if ((accion ? [accion] : ['crear', 'editar', 'borrar']).some((a) => this.puede('asistencia', a))) return ['Compañero', 'Aprendiz', 'Maestro'].includes(grado)
       return (grado === 'Compañero' && this.miCargo === 'primer_vigilante') || (grado === 'Aprendiz' && this.miCargo === 'segundo_vigilante')
     },
     // La ven su Vigilante, los de ese grado, los Maestros y los administradores
     puedeVerAsistencia(grado) {
-      return this.esTesorero || this.miGrado === 'Maestro' || this.miGrado === grado || this.puedeLlenarAsistencia(grado)
+      return this.puede('asistencia') || this.miGrado === 'Maestro' || this.miGrado === grado || this.puedeLlenarAsistencia(grado)
     },
     async listaGrado(grado) {
-      if (modoServidor && !this.esTesorero) {
+      if (modoServidor && !this.puede('miembros')) {
         const { data, error } = await supabase.rpc('lista_grado', { p_grado: grado })
         if (error) throw new Error(mensajeError(error))
         return data || []
@@ -533,7 +669,7 @@ export const useDb = defineStore('db', {
       return this.miembros.filter((m) => m.grado === grado && m.activo !== false).map((m) => ({ id: m.id, nombre: m.nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre))
     },
     guardarAsistencia(reg) {
-      if (!this.puedeLlenarAsistencia(reg.grado)) throw new Error('Solo el Vigilante encargado puede llenar esta asistencia')
+      if (!this.puedeLlenarAsistencia(reg.grado, reg.id ? 'editar' : 'crear')) throw new Error(reg.id ? 'No tiene permiso para modificar esta asistencia' : 'No tiene permiso para registrar asistencia de este grado')
       if (!reg.fecha) throw new Error('Indique la fecha de la tenida')
       const datos = { ...reg, registros: reg.registros.map((r) => ({ ...r, entregada: !!r.entregada, leida: !!r.leida, asistio: !!r.asistio })) }
       if (reg.id) {
@@ -546,7 +682,7 @@ export const useDb = defineStore('db', {
     },
     eliminarAsistencia(id) {
       const r = this.asistencia.find((x) => x.id === id)
-      if (!r || !this.puedeLlenarAsistencia(r.grado)) throw new Error('Solo el Vigilante encargado puede borrar esta asistencia')
+      if (!r || !(this.puede('asistencia', 3) || (r.grado === 'Compañero' && this.miCargo === 'primer_vigilante') || (r.grado === 'Aprendiz' && this.miCargo === 'segundo_vigilante'))) throw new Error('No tiene permiso para borrar esta asistencia')
       this.asistencia = this.asistencia.filter((x) => x.id !== id)
       this.commit('Borrar asistencia', `${r.grado} · ${r.fecha}`)
     },
@@ -603,7 +739,7 @@ export const useDb = defineStore('db', {
       this.tasaEnLinea = t
       // Se guarda si hoy no hay tasa, o si la automática de hoy cambió (una tasa escrita a mano no se toca)
       const guardada = this.tasaDe(hoy())
-      if (this.esTesorero && (!guardada || (guardada.fuente === t.fuente && guardada.valor !== t.valor))) {
+      if (this.puede('tasas', guardada ? 'editar' : 'crear') && (!guardada || (guardada.fuente === t.fuente && guardada.valor !== t.valor))) {
         try { this.guardarTasa({ fecha: hoy(), valor: t.valor, fuente: t.fuente }) } catch { /* sin permiso o sin conexión */ }
       }
       return t
@@ -710,8 +846,8 @@ export const useDb = defineStore('db', {
       this.commit('Rechazar pago', `${this.nombreMiembro(p.miembroId)} · ${motivo}`)
     },
     // El miembro solo puede tocar lo suyo mientras siga pendiente; el administrador, todo
-    _exigirPropioPendiente(reg, estado) {
-      if (this.esTesorero) return
+    _exigirPropioPendiente(reg, estado, nivel = 2) {
+      if (this.puede(estado === 'solicitado' ? 'prestamos' : 'pagos', nivel)) return
       if (reg.miembroId !== this.miembroActual?.id) throw new Error('Solo puede modificar sus propios registros')
       if (reg.estado !== estado) throw new Error('Ya fue revisado por el Tesorero; no se puede modificar')
     },
@@ -729,7 +865,7 @@ export const useDb = defineStore('db', {
     },
     eliminarPago(id) {
       const p = this.pagos.find((x) => x.id === id)
-      this._exigirPropioPendiente(p, 'pendiente')
+      this._exigirPropioPendiente(p, 'pendiente', 3)
       this.exigirAbierto(p.fecha)
       this.pagos = this.pagos.filter((x) => x.id !== id)
       this.commit('Eliminar pago', `${this.nombreMiembro(p.miembroId)} · ref ${p.referencia}`)
@@ -994,7 +1130,7 @@ export const useDb = defineStore('db', {
     },
     retirarSolicitud(id) {
       const p = this.prestamos.find((x) => x.id === id)
-      this._exigirPropioPendiente(p, 'solicitado')
+      this._exigirPropioPendiente(p, 'solicitado', 3)
       if (p.estado !== 'solicitado') throw new Error('Solo se pueden retirar solicitudes sin aprobar')
       this.prestamos = this.prestamos.filter((x) => x.id !== id)
       this.commit('Retirar solicitud de préstamo', `${this.nombreMiembro(p.miembroId)} · $${p.monto}`)

@@ -46,7 +46,7 @@ const misPagos = computed(() => (yo.value ? db.pagos.filter((p) => p.miembroId =
 
   <div v-if="!tasa" class="aviso warn">
     No hay tasa registrada para hoy ({{ fecha(h) }}). No se podrán registrar pagos con fecha de hoy hasta cargarla.
-    <RouterLink v-if="db.esTesorero" to="/tasas">Cargar tasa</RouterLink>
+    <RouterLink v-if="db.puede('tasas', 'crear')" to="/tasas">Cargar tasa</RouterLink>
     <span v-if="ultimaTasa"> Última tasa: {{ bs(ultimaTasa.valor) }} del {{ fecha(ultimaTasa.fecha) }}.</span>
   </div>
 

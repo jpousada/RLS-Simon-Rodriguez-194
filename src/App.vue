@@ -16,7 +16,7 @@ try { abiertoGuardado = localStorage.getItem('menu-libro') !== '0' } catch { /* 
 const libroAbierto = ref(abiertoGuardado)
 watch(libroAbierto, (v) => { try { localStorage.setItem('menu-libro', v ? '1' : '0') } catch { /* nada */ } })
 // Una entrada por cada hoja del Excel: meses de contabilidad + Membresía + Resumen + Resumen egresos
-const hojas = computed(() => (db.esTesorero ? [
+const hojas = computed(() => (db.puede('libro') ? [
   ...mesesDelLibro(db).map((ym) => ({ to: '/libro/' + ym, txt: 'Contabilidad ' + etiquetaMes(ym) })),
   { to: '/libro/membresia', txt: 'Membresía' },
   { to: '/libro/resumen', txt: 'Resumen' },
@@ -33,19 +33,22 @@ const enlaces = computed(() => {
   const todos = [
     { to: '/', txt: 'Inicio', roles: ['tesorero', 'venerable', 'miembro'] },
     { to: '/pagos/nuevo', txt: 'Registrar pago', roles: ['tesorero', 'venerable', 'miembro'] },
-    { to: '/pagos', txt: r === 'miembro' ? 'Mis pagos' : 'Pagos', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/pagos', txt: db.puede('pagos') ? 'Pagos' : 'Mis pagos', roles: ['tesorero', 'venerable', 'miembro'] },
     { to: '/estado-cuenta', txt: 'Estado de cuenta', roles: ['tesorero', 'venerable', 'miembro'] },
-    { to: '/prestamos', txt: r === 'miembro' ? 'Mis préstamos' : 'Préstamos', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/prestamos', txt: db.puede('prestamos') ? 'Préstamos' : 'Mis préstamos', roles: ['tesorero', 'venerable', 'miembro'] },
     ...(db.miembroActual ? [{ to: '/mis-datos', txt: 'Mis datos', roles: ['tesorero', 'venerable', 'miembro'] }] : []),
     ...(db.puedeVerAsistencia('Compañero') || db.puedeVerAsistencia('Aprendiz') ? [{ to: '/asistencia', txt: 'Asistencia y planchas', roles: ['tesorero', 'venerable', 'miembro'] }] : []),
-    { to: '/caja', txt: 'Ingresos y egresos', roles: ['tesorero', 'venerable'] },
-    { to: '/tasas', txt: 'Tasa del día', roles: ['tesorero', 'venerable'] },
-    { to: '/miembros', txt: 'Miembros', roles: ['tesorero', 'venerable'] },
-    { to: '/reportes', txt: 'Reportes', roles: ['tesorero', 'venerable'] },
-    { to: '/auditoria', txt: 'Auditoría', roles: ['tesorero', 'venerable'] },
+    { to: '/convocatorias', txt: 'Convocatorias', roles: ['tesorero', 'venerable', 'miembro'] },
+    { to: '/secretaria', txt: 'Secretaría', roles: ['venerable'], vista: 'secretaria' },
+    { to: '/caja', txt: 'Ingresos y egresos', roles: ['tesorero', 'venerable'], vista: 'caja' },
+    { to: '/tasas', txt: 'Tasa del día', roles: ['tesorero', 'venerable'], vista: 'tasas' },
+    { to: '/miembros', txt: 'Miembros', roles: ['tesorero', 'venerable'], vista: 'miembros' },
+    { to: '/reportes', txt: 'Reportes', roles: ['tesorero', 'venerable'], vista: 'reportes' },
+    { to: '/auditoria', txt: 'Auditoría', roles: ['tesorero', 'venerable'], vista: 'auditoria' },
+    { to: '/roles-permisos', txt: 'Roles y permisos', roles: ['tesorero', 'venerable'] },
     { to: '/configuracion', txt: 'Configuración', roles: ['tesorero', 'venerable'] },
   ]
-  return todos.filter((e) => e.roles.includes(r))
+  return todos.filter((e) => e.roles.includes(r) || (e.vista && db.puede(e.vista)))
 })
 
 async function salir() {

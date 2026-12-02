@@ -10,7 +10,7 @@ import Firmas from '../components/Firmas.vue'
 const db = useDb()
 const route = useRoute()
 const router = useRouter()
-const esMiembro = db.rol === 'miembro'
+const esMiembro = !db.puede('pagos')
 const imprimir = () => window.print()
 const sel = ref(esMiembro ? db.miembroActual?.id : route.params.id || '')
 watch(() => route.params.id, (v) => { if (!esMiembro && v) sel.value = v })

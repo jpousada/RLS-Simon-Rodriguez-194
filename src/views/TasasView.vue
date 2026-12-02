@@ -16,6 +16,9 @@ function guardar() {
   error.value = ''
   ok.value = ''
   try {
+    const existe = db.tasas.some((t) => t.fecha === f.value.fecha)
+    if (existe && !db.puede('tasas', 'editar')) throw new Error('Ya hay una tasa para ese día y usted no tiene permiso para corregirla')
+    if (!existe && !db.puede('tasas', 'crear')) throw new Error('Usted solo puede corregir tasas ya cargadas')
     db.guardarTasa(f.value)
     ok.value = `Tasa del ${fecha(f.value.fecha)} guardada.`
     f.value.valor = ''
@@ -48,7 +51,7 @@ async function consultarBCV() {
   <h1>Tasa del día</h1>
   <p class="muted">Cada pago, ingreso o egreso guarda la tasa de su fecha. Si luego se corrige una tasa aquí, los movimientos ya registrados conservan la tasa con la que se hicieron.</p>
 
-  <form v-if="db.esTesorero" class="card grid" @submit.prevent="guardar">
+  <form v-if="db.puede('tasas', 'crear') || db.puede('tasas', 'editar')" class="card grid" @submit.prevent="guardar">
     <h2>Registrar tasa</h2>
     <div v-if="error" class="aviso error">{{ error }}</div>
     <div v-if="ok" class="aviso ok">{{ ok }}</div>
@@ -67,13 +70,13 @@ async function consultarBCV() {
   <div class="card tabla-wrap">
     <h2>Historial</h2>
     <table>
-      <thead><tr><th>Fecha</th><th class="n">Bs por dólar</th><th>Fuente</th><th class="n">Movimientos</th><th v-if="db.esTesorero"></th></tr></thead>
+      <thead><tr><th>Fecha</th><th class="n">Bs por dólar</th><th>Fuente</th><th class="n">Movimientos</th><th v-if="db.puede('tasas', 2) || db.puede('tasas', 3)"></th></tr></thead>
       <tbody>
         <tr v-for="t in lista" :key="t.fecha">
           <td>{{ fecha(t.fecha) }}</td><td class="n">{{ bs(t.valor) }}</td><td>{{ t.fuente }}</td><td class="n">{{ usada(t.fecha) }}</td>
-          <td v-if="db.esTesorero" class="acciones">
-            <button class="btn sec sm" @click="f = { ...t, valor: t.valor }">Corregir</button>
-            <button v-if="!usada(t.fecha)" class="btn peligro sm" @click="confirmar('¿Eliminar esta tasa?') && db.eliminarTasa(t.fecha)">Eliminar</button>
+          <td v-if="db.puede('tasas', 2) || db.puede('tasas', 3)" class="acciones">
+            <button v-if="db.puede('tasas', 2)" class="btn sec sm" @click="f = { ...t, valor: t.valor }">Corregir</button>
+            <button v-if="!usada(t.fecha) && db.puede('tasas', 3)" class="btn peligro sm" @click="confirmar('¿Eliminar esta tasa?') && db.eliminarTasa(t.fecha)">Eliminar</button>
           </td>
         </tr>
         <tr v-if="!lista.length"><td colspan="5" class="vacio">Aún no hay tasas registradas</td></tr>

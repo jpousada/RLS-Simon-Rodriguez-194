@@ -7,7 +7,7 @@ import SubirArchivo from '../components/SubirArchivo.vue'
 
 const db = useDb()
 const router = useRouter()
-const esMiembro = db.rol === 'miembro'
+const esMiembro = !db.puede('pagos', 'crear')
 const f = ref({
   miembroId: esMiembro ? db.miembroActual?.id : '',
   fecha: hoy(),
@@ -22,7 +22,7 @@ const f = ref({
   nota: '',
   comprobante: null,
 })
-const verificarYa = ref(db.esTesorero)
+const verificarYa = ref(db.puede('pagos', 2))
 const error = ref('')
 const listo = ref(null)
 const envio = ref('')
@@ -69,7 +69,7 @@ function enviar() {
     if (!f.value.cuentaId) throw new Error('Seleccione la cuenta de la Logia donde se recibió el pago')
     const p = db.registrarPago({ ...f.value, prestamoId: f.value.concepto === 'prestamo' ? f.value.prestamoId : null })
     envio.value = ''
-    if (verificarYa.value && db.esTesorero) {
+    if (verificarYa.value && db.puede('pagos', 2)) {
       db.verificarPago(p.id)
       envio.value = 'Enviando el recibo por correo…'
       db.enviarRecibo(p.id).then((r) => { envio.value = r.ok ? `Recibo enviado a ${r.para}.` : `El recibo no se envió por correo: ${r.error}` })
@@ -178,7 +178,7 @@ function otro() {
 
     <SubirArchivo v-model="f.comprobante" />
     <label>Nota (opcional) <textarea v-model="f.nota" rows="2"></textarea></label>
-    <label v-if="db.esTesorero" class="check"><input v-model="verificarYa" type="checkbox" /> Marcar como verificado de una vez</label>
+    <label v-if="db.puede('pagos', 2)" class="check"><input v-model="verificarYa" type="checkbox" /> Marcar como verificado de una vez</label>
 
     <div class="acciones"><button class="btn" :disabled="!tasa">Registrar pago</button></div>
   </form>

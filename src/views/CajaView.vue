@@ -54,7 +54,7 @@ function intentar(fn) {
 <template>
   <div class="acciones" style="margin-bottom: 12px">
     <h1 style="margin: 0">Ingresos y egresos</h1>
-    <div v-if="db.esTesorero" class="acciones der">
+    <div v-if="db.puede('caja', 'crear')" class="acciones der">
       <button class="btn sec" @click="abrir('ingreso')">+ Otro ingreso</button>
       <button class="btn" @click="abrir('egreso')">+ Egreso</button>
     </div>
@@ -103,9 +103,9 @@ function intentar(fn) {
           <td>{{ db.nombreCuenta(e.cuentaId) }}</td><td class="n">{{ money(e.monto, e.moneda) }}</td><td class="n">{{ usd(e.montoUSD) }}</td>
           <td><Adjunto :archivo="e.soporte" /></td><td><Estado :v="e.estado" /></td>
           <td class="acciones">
-            <template v-if="db.esTesorero && !db.mesCerrado(e.fecha)">
+            <template v-if="db.puede('caja', 2) && !db.mesCerrado(e.fecha)">
               <button v-if="e.estado === 'pendiente'" class="btn ok sm" @click="intentar(() => db.aprobarEgreso(e.id))">Aprobar</button>
-              <button class="btn peligro sm" @click="confirmar('¿Eliminar este egreso?') && intentar(() => db.eliminarEgreso(e.id))">Eliminar</button>
+              <button v-if="db.puede('caja', 3)" class="btn peligro sm" @click="confirmar('¿Eliminar este egreso?') && intentar(() => db.eliminarEgreso(e.id))">Eliminar</button>
             </template>
           </td>
         </tr>
@@ -122,7 +122,7 @@ function intentar(fn) {
         <tr v-for="i in ingresos" :key="i.id">
           <td>{{ fecha(i.fecha) }}</td><td>{{ CAT_INGRESO[i.categoria] }}</td><td>{{ i.descripcion }}</td><td>{{ db.nombreCuenta(i.cuentaId) }}</td>
           <td class="n">{{ money(i.monto, i.moneda) }}</td><td class="n">{{ usd(i.montoUSD) }}</td><td><Adjunto :archivo="i.soporte" /></td>
-          <td><button v-if="db.esTesorero && !db.mesCerrado(i.fecha)" class="btn peligro sm" @click="confirmar('¿Eliminar este ingreso?') && intentar(() => db.eliminarIngreso(i.id))">Eliminar</button></td>
+          <td><button v-if="db.puede('caja', 3) && !db.mesCerrado(i.fecha)" class="btn peligro sm" @click="confirmar('¿Eliminar este ingreso?') && intentar(() => db.eliminarIngreso(i.id))">Eliminar</button></td>
         </tr>
         <tr v-if="!ingresos.length"><td colspan="8" class="vacio">Sin otros ingresos en este periodo</td></tr>
       </tbody>

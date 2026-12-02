@@ -33,6 +33,24 @@ create table if not exists public.perfiles (
 -- Cada colección guarda el registro completo en «data»; las columnas aparte sirven para los permisos
 -- v10: cuentas creadas por el Tesorero/VM con clave inicial = cédula (se obliga a cambiarla)
 alter table public.perfiles add column if not exists clave_temporal boolean not null default false;
+-- v11: Roles y permisos por hermano (pantalla + nivel: ver, editar, borrar)
+create table if not exists public.permisos (
+  id text primary key,
+  miembro_id text not null,
+  vista text not null,
+  nivel text check (nivel in ('ver', 'editar', 'borrar')),
+  acciones text[],
+  actualizado timestamptz default now(),
+  unique (miembro_id, vista)
+);
+-- v12: cuatro permisos independientes por pantalla (ver, crear, editar, borrar).
+-- Los permisos de la v11 se convierten: ver → ver; editar → ver+crear+editar; borrar → los cuatro.
+alter table public.permisos add column if not exists acciones text[];
+alter table public.permisos alter column nivel drop not null;
+update public.permisos set acciones = case nivel
+    when 'ver' then array['ver'] when 'editar' then array['ver', 'crear', 'editar']
+    else array['ver', 'crear', 'editar', 'borrar'] end
+  where acciones is null;
 create table if not exists public.miembros (id text primary key, data jsonb not null, actualizado timestamptz default now());
 create table if not exists public.pagos (id text primary key, miembro_id text not null, data jsonb not null, actualizado timestamptz default now());
 create table if not exists public.prestamos (id text primary key, miembro_id text not null, data jsonb not null, actualizado timestamptz default now());
@@ -46,10 +64,17 @@ create table if not exists public.auditoria (id text primary key, data jsonb not
 -- Asistencia y planchas: una fila por tenida y por grado (Aprendiz o Compañero)
 create table if not exists public.asistencia (
   id text primary key,
-  grado text not null check (grado in ('Aprendiz', 'Compañero')),
+  grado text not null,
   data jsonb not null,
   actualizado timestamptz default now()
 );
+-- v12: Secretaría. Tenidas con su convocatoria digital (la asistencia va en la tabla asistencia, por grado)
+create table if not exists public.tenidas (id text primary key, data jsonb not null, actualizado timestamptz default now());
+-- Pantallas válidas en permisos y grados válidos en asistencia (se rehacen para poder ampliarlas)
+alter table public.permisos drop constraint if exists permisos_vista_check;
+alter table public.permisos add constraint permisos_vista_check check (vista in ('pagos', 'prestamos', 'miembros', 'caja', 'tasas', 'libro', 'reportes', 'auditoria', 'asistencia', 'secretaria'));
+alter table public.asistencia drop constraint if exists asistencia_grado_check;
+alter table public.asistencia add constraint asistencia_grado_check check (grado in ('Aprendiz', 'Compañero', 'Maestro'));
 create index if not exists pagos_miembro on public.pagos (miembro_id);
 create index if not exists prestamos_miembro on public.prestamos (miembro_id);
 
@@ -159,18 +184,60 @@ create or replace function public.mi_cargo() returns text
 language sql stable security definer set search_path = public as $$
   select coalesce(m.data->>'cargo', '') from public.miembros m where m.id = public.mi_miembro()
 $$;
+-- v12: ¿el hermano conectado puede hacer «p_accion» (ver, crear, editar, borrar) en la pantalla «p_vista»?
+-- El Venerable Maestro y el Tesorero pueden todo, salvo la Secretaría, que el Tesorero solo tiene si se la asignan.
+create or replace function public.puede_accion(p_vista text, p_accion text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when public.es_admin() and not (p_vista = 'secretaria' and public.mi_rol() = 'tesorero') then true
+    when not public.acceso_vigente() then false
+    else exists (
+        select 1 from public.permisos
+        where miembro_id = public.mi_miembro() and vista = p_vista
+          and (p_accion = any(acciones) or (p_accion = 'ver' and cardinality(acciones) > 0)))
+      -- El Secretario (cargo en su ficha) maneja la Secretaría y marca la asistencia de todos los grados
+      or (public.mi_cargo() = 'secretario' and (p_vista = 'secretaria' or (p_vista = 'asistencia' and p_accion <> 'borrar')))
+  end
+$$;
+-- Compatibilidad con la v11: nivel 1 = ver, 2 = editar, 3 = borrar
+create or replace function public.puede(p_vista text, p_nivel int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.puede_accion(p_vista, case when p_nivel <= 1 then 'ver' when p_nivel = 2 then 'editar' else 'borrar' end)
+$$;
+create or replace function public.puede_alguna(p_vistas text[], p_nivel int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from unnest(p_vistas) v where public.puede(v, p_nivel))
+$$;
+drop function if exists public.nivel_permiso(text);
+
 -- Quién llena la asistencia de cada grado: Prim∴ Vig∴ → Compañeros, Seg∴ Vig∴ → Aprendices
 create or replace function public.puede_llenar_asistencia(p_grado text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select (public.es_admin() and p_grado in ('Compañero', 'Aprendiz')) or (public.acceso_vigente() and (
+  select ((public.es_admin() or public.puede('asistencia', 2)) and p_grado in ('Compañero', 'Aprendiz', 'Maestro')) or (public.acceso_vigente() and (
     (p_grado = 'Compañero' and public.mi_cargo() = 'primer_vigilante') or
     (p_grado = 'Aprendiz' and public.mi_cargo() = 'segundo_vigilante')))
 $$;
 -- Quién ve la asistencia de cada grado: su Vigilante, los de ese grado, los Maestros y los administradores
 create or replace function public.puede_ver_asistencia(p_grado text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.es_admin() or (public.acceso_vigente() and (
+  select public.es_admin() or public.puede('asistencia', 1) or (public.acceso_vigente() and (
     public.mi_grado() = 'Maestro' or public.mi_grado() = p_grado or public.puede_llenar_asistencia(p_grado)))
+$$;
+-- v12: crear o modificar registros de asistencia de un grado (el Vigilante encargado, o quien tenga ese permiso)
+create or replace function public.puede_asistencia(p_grado text, p_accion text) returns boolean
+language sql stable security definer set search_path = public as $$
+  -- Quien puede «Editar» en Secretaría marca la asistencia de las tenidas (crea o actualiza esos registros)
+  select ((public.puede_accion('asistencia', p_accion) or (p_accion in ('crear', 'editar') and public.puede_accion('secretaria', 'editar')))
+          and p_grado in ('Compañero', 'Aprendiz', 'Maestro')) or (public.acceso_vigente() and (
+    (p_grado = 'Compañero' and public.mi_cargo() = 'primer_vigilante') or
+    (p_grado = 'Aprendiz' and public.mi_cargo() = 'segundo_vigilante')))
+$$;
+-- Quién borra registros de asistencia: el Vigilante encargado, los administradores o quien tenga «Borrar»
+create or replace function public.puede_borrar_asistencia(p_grado text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select (public.puede('asistencia', 3) and p_grado in ('Compañero', 'Aprendiz', 'Maestro')) or (public.acceso_vigente() and (
+    (p_grado = 'Compañero' and public.mi_cargo() = 'primer_vigilante') or
+    (p_grado = 'Aprendiz' and public.mi_cargo() = 'segundo_vigilante')))
 $$;
 -- Lista de hermanos activos de un grado (solo nombres), para quien puede ver esa asistencia
 create or replace function public.lista_grado(p_grado text) returns table (id text, nombre text)
@@ -287,6 +354,8 @@ alter table public.cuentas enable row level security;
 alter table public.ajustes enable row level security;
 alter table public.auditoria enable row level security;
 alter table public.asistencia enable row level security;
+alter table public.permisos enable row level security;
+alter table public.tenidas enable row level security;
 
 do $$
 declare t text;
@@ -296,14 +365,23 @@ begin
     execute t;
   end loop;
   -- Tablas solo para administradores (Tesorero y VM)
-  foreach t in array array['lista_admin', 'ingresos', 'egresos'] loop
-    execute format('create policy admin_todo on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', t);
+  execute 'create policy admin_todo on public.lista_admin for all to authenticated using (public.es_admin()) with check (public.es_admin())';
+  -- Ingresos y egresos: administradores o quien tenga el permiso (Ver en Caja, Libro o Reportes; Editar/Borrar en Caja)
+  foreach t in array array['ingresos', 'egresos'] loop
+    execute format('create policy ver on public.%I for select to authenticated using (public.puede_alguna(array[''caja'', ''libro'', ''reportes''], 1))', t);
+    execute format('create policy agregar on public.%I for insert to authenticated with check (public.puede_accion(''caja'', ''crear''))', t);
+    execute format('create policy cambiar on public.%I for update to authenticated using (public.puede(''caja'', 2)) with check (public.puede(''caja'', 2))', t);
+    execute format('create policy borrar on public.%I for delete to authenticated using (public.puede(''caja'', 3))', t);
   end loop;
   -- Tablas que todos leen (sin datos personales) y solo administradores modifican
   foreach t in array array['tasas', 'cuentas', 'ajustes'] loop
     execute format('create policy leer on public.%I for select to authenticated using (public.acceso_vigente())', t);
     execute format('create policy admin_escribe on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', t);
   end loop;
+  -- Tasa del día: también quien tenga el permiso
+  execute 'create policy permiso_agrega on public.tasas for insert to authenticated with check (public.puede_accion(''tasas'', ''crear''))';
+  execute 'create policy permiso_cambia on public.tasas for update to authenticated using (public.puede(''tasas'', 2)) with check (public.puede(''tasas'', 2))';
+  execute 'create policy permiso_borra on public.tasas for delete to authenticated using (public.puede(''tasas'', 3))';
 end $$;
 
 -- Perfiles: cada uno ve el suyo; administradores ven y cambian todos
@@ -313,8 +391,12 @@ create policy admin_borra on public.perfiles for delete to authenticated using (
 
 -- Miembros: el hermano solo ve su ficha
 create policy ver on public.miembros for select to authenticated
-  using (public.es_admin() or (id = public.mi_miembro() and public.acceso_vigente()));
+  using (public.es_admin() or (id = public.mi_miembro() and public.acceso_vigente())
+    or public.puede_alguna(array['miembros', 'pagos', 'prestamos', 'caja', 'libro', 'reportes', 'secretaria'], 1));
 create policy admin_escribe on public.miembros for all to authenticated using (public.es_admin()) with check (public.es_admin());
+create policy permiso_agrega on public.miembros for insert to authenticated with check (public.puede_accion('miembros', 'crear'));
+create policy permiso_cambia on public.miembros for update to authenticated using (public.puede('miembros', 2)) with check (public.puede('miembros', 2));
+create policy permiso_borra on public.miembros for delete to authenticated using (public.puede('miembros', 3));
 -- El hermano puede editar SOLO sus datos de contacto; el resto de su ficha no cambia
 create or replace function public.campos_editables_miembro() returns text[]
 language sql immutable as $$ select array['telefono', 'direccion', 'profesion', 'fechaNacimiento', 'emergencia', 'actualizadoPor', 'actualizadoEn'] $$;
@@ -325,12 +407,14 @@ create policy editar_mis_datos on public.miembros for update to authenticated
 
 -- Pagos: el hermano ve los suyos y solo puede registrar pagos pendientes a su nombre
 create policy ver on public.pagos for select to authenticated
-  using (public.es_admin() or (miembro_id = public.mi_miembro() and public.acceso_vigente()));
+  using (public.es_admin() or (miembro_id = public.mi_miembro() and public.acceso_vigente())
+    or public.puede_alguna(array['pagos', 'caja', 'libro', 'reportes'], 1));
 create policy registrar_propio on public.pagos for insert to authenticated
   with check (public.es_admin() or (miembro_id = public.mi_miembro() and public.acceso_vigente()
     and data->>'estado' = 'pendiente' and data->>'miembroId' = miembro_id));
-create policy admin_cambia on public.pagos for update to authenticated using (public.es_admin()) with check (public.es_admin());
-create policy admin_borra on public.pagos for delete to authenticated using (public.es_admin());
+create policy admin_cambia on public.pagos for update to authenticated using (public.puede('pagos', 2)) with check (public.puede('pagos', 2));
+create policy admin_borra on public.pagos for delete to authenticated using (public.puede('pagos', 3));
+create policy permiso_agrega on public.pagos for insert to authenticated with check (public.puede_accion('pagos', 'crear'));
 -- El hermano corrige o borra sus pagos mientras sigan pendientes de verificar
 create policy corregir_propio on public.pagos for update to authenticated
   using (miembro_id = public.mi_miembro() and public.acceso_vigente() and data->>'estado' = 'pendiente')
@@ -340,12 +424,14 @@ create policy borrar_propio on public.pagos for delete to authenticated
 
 -- Préstamos: el hermano ve los suyos y solo puede crear solicitudes a su nombre
 create policy ver on public.prestamos for select to authenticated
-  using (public.es_admin() or (miembro_id = public.mi_miembro() and public.acceso_vigente()));
+  using (public.es_admin() or (miembro_id = public.mi_miembro() and public.acceso_vigente())
+    or public.puede_alguna(array['prestamos', 'caja', 'libro', 'reportes'], 1));
 create policy solicitar_propio on public.prestamos for insert to authenticated
   with check (public.es_admin() or (miembro_id = public.mi_miembro() and public.acceso_vigente()
     and data->>'estado' = 'solicitado' and data->>'miembroId' = miembro_id));
-create policy admin_cambia on public.prestamos for update to authenticated using (public.es_admin()) with check (public.es_admin());
-create policy admin_borra on public.prestamos for delete to authenticated using (public.es_admin());
+create policy admin_cambia on public.prestamos for update to authenticated using (public.puede('prestamos', 2)) with check (public.puede('prestamos', 2));
+create policy admin_borra on public.prestamos for delete to authenticated using (public.puede('prestamos', 3));
+create policy permiso_agrega on public.prestamos for insert to authenticated with check (public.puede_accion('prestamos', 'crear'));
 -- El hermano corrige o retira su solicitud mientras no haya sido aprobada
 create policy corregir_propio on public.prestamos for update to authenticated
   using (miembro_id = public.mi_miembro() and public.acceso_vigente() and data->>'estado' = 'solicitado')
@@ -356,15 +442,26 @@ create policy borrar_propio on public.prestamos for delete to authenticated
 -- Asistencia y planchas
 create policy ver on public.asistencia for select to authenticated using (public.puede_ver_asistencia(grado));
 create policy vigilante_agrega on public.asistencia for insert to authenticated
-  with check (public.puede_llenar_asistencia(grado) and data->>'grado' = grado);
+  with check (public.puede_asistencia(grado, 'crear') and data->>'grado' = grado);
 create policy vigilante_cambia on public.asistencia for update to authenticated
-  using (public.puede_llenar_asistencia(grado))
-  with check (public.puede_llenar_asistencia(grado) and data->>'grado' = grado);
-create policy vigilante_borra on public.asistencia for delete to authenticated using (public.puede_llenar_asistencia(grado));
+  using (public.puede_asistencia(grado, 'editar'))
+  with check (public.puede_asistencia(grado, 'editar') and data->>'grado' = grado);
+create policy vigilante_borra on public.asistencia for delete to authenticated using (public.puede_borrar_asistencia(grado));
 
 -- Auditoría: todos pueden anotar sus propias acciones; solo administradores la leen
 create policy anotar on public.auditoria for insert to authenticated with check (usuario = auth.uid());
-create policy leer on public.auditoria for select to authenticated using (public.es_admin());
+create policy leer on public.auditoria for select to authenticated using (public.puede('auditoria', 1));
+
+-- Secretaría: todos los hermanos leen las convocatorias; el Secretario, el VM, el Tesorero
+-- o quien tenga el permiso las crean y modifican
+create policy ver on public.tenidas for select to authenticated using (public.acceso_vigente());
+create policy agregar on public.tenidas for insert to authenticated with check (public.puede_accion('secretaria', 'crear'));
+create policy cambiar on public.tenidas for update to authenticated using (public.puede('secretaria', 2)) with check (public.puede('secretaria', 2));
+create policy borrar on public.tenidas for delete to authenticated using (public.puede('secretaria', 3));
+
+-- Roles y permisos: cada hermano ve los suyos; solo el VM y el Tesorero los asignan
+create policy ver on public.permisos for select to authenticated using (public.es_admin() or miembro_id = public.mi_miembro());
+create policy admin_todo on public.permisos for all to authenticated using (public.es_admin()) with check (public.es_admin());
 
 -- Permisos básicos (las políticas de arriba deciden qué filas)
 grant usage on schema public to anon, authenticated;

@@ -9,11 +9,15 @@ const db = useDb()
 const SECCIONES = [
   { grado: 'Compañero', titulo: 'Compañeros', encargado: 'Primer Vigilante' },
   { grado: 'Aprendiz', titulo: 'Aprendices', encargado: 'Segundo Vigilante' },
+  { grado: 'Maestro', titulo: 'Maestros', encargado: 'Secretario' },
 ]
 const visibles = computed(() => SECCIONES.filter((s) => db.puedeVerAsistencia(s.grado)))
 const actual = ref(visibles.value.find((s) => db.puedeLlenarAsistencia(s.grado))?.grado || visibles.value[0]?.grado || '')
 const sec = computed(() => SECCIONES.find((s) => s.grado === actual.value))
 const puedeLlenar = computed(() => db.puedeLlenarAsistencia(actual.value))
+const puedeCrear = computed(() => db.puedeLlenarAsistencia(actual.value, 'crear'))
+const puedeModificar = computed(() => db.puedeLlenarAsistencia(actual.value, 'editar'))
+const puedeBorrar = computed(() => db.puedeLlenarAsistencia(actual.value, 'borrar'))
 const hermanos = ref([])
 const error = ref('')
 const form = ref(null)
@@ -91,7 +95,7 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
     <h1 style="margin: 0">Asistencia y planchas</h1>
     <div class="acciones der">
       <button v-if="sec" class="btn sec" @click="imprimir">Imprimir / PDF</button>
-      <button v-if="puedeLlenar" class="btn" @click="nueva">+ Registrar tenida</button>
+      <button v-if="puedeCrear" class="btn" @click="nueva">+ Registrar tenida</button>
     </div>
   </div>
 
@@ -117,7 +121,8 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
     </div>
     <div v-if="error" class="aviso error">{{ error }}</div>
     <div class="aviso info no-print">
-      La asistencia de los <b>{{ sec.titulo }}</b> la llena el <b>{{ sec.encargado }}</b> (o el Venerable Maestro y el Tesorero). La pueden ver los {{ sec.titulo }}, el {{ sec.encargado }}, los Maestros y los administradores.
+      <template v-if="sec.grado === 'Maestro'">La asistencia de los <b>Maestros</b> la marca el <b>Secretario</b> desde Secretaría (o el Venerable Maestro y el Tesorero). La ven los Maestros y los administradores.</template>
+      <template v-else>La asistencia de los <b>{{ sec.titulo }}</b> la llena el <b>{{ sec.encargado }}</b> (o el Venerable Maestro y el Tesorero). Lo que marca el Secretario en Secretaría aparece aquí solo; el {{ sec.encargado }} completa las planchas. La pueden ver los {{ sec.titulo }}, el {{ sec.encargado }}, los Maestros y los administradores.</template>
       <span v-if="puedeLlenar"> Usted puede llenarla.</span>
     </div>
 
@@ -137,11 +142,11 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
         <thead><tr><th>Fecha</th><th>Tema / trabajo</th><th class="n">Asistentes</th><th class="n">Planchas entregadas</th><th class="n">Planchas leídas</th><th class="no-print"></th></tr></thead>
         <tbody>
           <tr v-for="t in tenidas" :key="t.id">
-            <td>{{ fecha(t.fecha) }}</td><td>{{ t.tema || '—' }}</td>
+            <td>{{ fecha(t.fecha) }}</td><td>{{ t.tema || '—' }}<span v-if="t.tenidaId" class="badge b-neu" style="margin-left: 6px">Marcada por Secretaría</span></td>
             <td class="n">{{ cuenta(t, 'asistio') }} / {{ (t.registros || []).length }}</td><td class="n">{{ cuenta(t, 'entregada') }}</td><td class="n">{{ cuenta(t, 'leida') }}</td>
             <td class="no-print"><span class="acciones">
               <button class="btn sec sm" @click="viendo = t">Ver</button>
-              <template v-if="puedeLlenar"><button class="btn sec sm" @click="editar(t)">Editar</button><button class="btn peligro sm" @click="borrar(t)">Borrar</button></template>
+              <button v-if="puedeModificar" class="btn sec sm" @click="editar(t)">Editar</button><button v-if="puedeBorrar" class="btn peligro sm" @click="borrar(t)">Borrar</button>
             </span></td>
           </tr>
           <tr v-if="!tenidas.length"><td colspan="6" class="vacio">Aún no hay tenidas registradas</td></tr>

@@ -7,14 +7,15 @@ import Adjunto from '../components/Adjunto.vue'
 import Modal from '../components/Modal.vue'
 
 const db = useDb()
-const filtro = ref({ estado: db.esTesorero && db.pagos.some((p) => p.estado === 'pendiente') ? 'pendiente' : '', miembroId: '', desde: '', hasta: '', texto: '' })
+const filtro = ref({ estado: db.puede('pagos', 2) && db.pagos.some((p) => p.estado === 'pendiente') ? 'pendiente' : '', miembroId: '', desde: '', hasta: '', texto: '' })
 const detalle = ref(null)
 const motivo = ref('')
 const error = ref('')
 const confirmar = (m) => window.confirm(m)
 const imprimir = () => window.print()
-const esMiembro = db.rol === 'miembro'
-const puedeCorregir = (p) => p.estado === 'pendiente' && (db.esTesorero || p.miembroId === db.miembroActual?.id)
+// Sin el permiso «Pagos de los hermanos» cada uno ve solo los suyos
+const esMiembro = !db.puede('pagos')
+const puedeCorregir = (p) => p.estado === 'pendiente' && (db.puede('pagos', 2) || p.miembroId === db.miembroActual?.id)
 const corrigiendo = ref(null)
 function abrirCorregir(p) {
   error.value = ''
@@ -31,7 +32,7 @@ function guardarCorreccion() {
 
 const lista = computed(() => {
   let l = db.pagos
-  if (db.rol === 'miembro') l = l.filter((p) => p.miembroId === db.miembroActual?.id)
+  if (esMiembro) l = l.filter((p) => p.miembroId === db.miembroActual?.id)
   const f = filtro.value
   if (f.estado) l = l.filter((p) => p.estado === f.estado)
   if (f.miembroId) l = l.filter((p) => p.miembroId === f.miembroId)
@@ -68,17 +69,17 @@ function exportar() {
 
 <template>
   <div class="acciones no-print" style="margin-bottom: 12px">
-    <h1 style="margin: 0">{{ db.rol === 'miembro' ? 'Mis pagos' : 'Pagos de miembros' }}</h1>
+    <h1 style="margin: 0">{{ esMiembro ? 'Mis pagos' : 'Pagos de miembros' }}</h1>
     <div class="acciones der"><button class="btn sec" @click="imprimir">Imprimir / PDF</button><RouterLink to="/pagos/nuevo" class="btn">+ Registrar pago</RouterLink></div>
   </div>
-  <h1 class="solo-print">{{ db.rol === 'miembro' ? 'Mis pagos · ' + (db.miembroActual?.nombre || '') : 'Pagos de miembros' }}</h1>
+  <h1 class="solo-print">{{ esMiembro ? 'Mis pagos · ' + (db.miembroActual?.nombre || '') : 'Pagos de miembros' }}</h1>
 
   <div v-if="avisoRecibo" class="aviso no-print" :class="avisoRecibo.tipo">{{ avisoRecibo.txt }} <RouterLink :to="'/recibo/' + avisoRecibo.id">Ver recibo</RouterLink></div>
   <div class="card fila no-print">
     <label>Estado
       <select v-model="filtro.estado"><option value="">Todos</option><option value="pendiente">Pendientes</option><option value="verificado">Verificados</option><option value="rechazado">Rechazados</option></select>
     </label>
-    <label v-if="db.rol !== 'miembro'">Miembro
+    <label v-if="!esMiembro">Miembro
       <select v-model="filtro.miembroId"><option value="">Todos</option><option v-for="m in db.miembros" :key="m.id" :value="m.id">{{ m.nombre }}</option></select>
     </label>
     <label>Desde <input v-model="filtro.desde" type="date" /></label>
@@ -89,22 +90,22 @@ function exportar() {
 
   <div class="card tabla-wrap">
     <table>
-      <thead><tr><th>Fecha</th><th v-if="db.rol !== 'miembro'">Miembro</th><th>Concepto</th><th>Banco / Ref.</th><th class="n">Monto</th><th class="n">Tasa</th><th class="n">Equiv. USD</th><th>Estado</th><th></th></tr></thead>
+      <thead><tr><th>Fecha</th><th v-if="!esMiembro">Miembro</th><th>Concepto</th><th>Banco / Ref.</th><th class="n">Monto</th><th class="n">Tasa</th><th class="n">Equiv. USD</th><th>Estado</th><th></th></tr></thead>
       <tbody>
         <tr v-for="p in lista" :key="p.id">
           <td>{{ fecha(p.fecha) }}</td>
-          <td v-if="db.rol !== 'miembro'">{{ db.nombreMiembro(p.miembroId) }}</td>
+          <td v-if="!esMiembro">{{ db.nombreMiembro(p.miembroId) }}</td>
           <td>{{ CONCEPTOS[p.concepto] }}</td>
           <td>{{ p.bancoOrigen }}<div class="muted">{{ METODOS[p.metodo] }} {{ p.referencia ? '· ' + p.referencia : '' }}</div></td>
           <td class="n">{{ money(p.monto, p.moneda) }}</td>
           <td class="n">{{ bs(p.tasa) }}</td>
           <td class="n">{{ usd(p.montoUSD) }}</td>
           <td><Estado :v="p.estado" /><div v-if="p.motivoRechazo" class="muted">{{ p.motivoRechazo }}</div><RouterLink v-if="p.recibo" :to="'/recibo/' + p.id" class="no-print" style="display: block; font-size: .85rem">Recibo N.º {{ p.recibo.numero }}</RouterLink></td>
-          <td><button class="btn sec sm" @click="detalle = p; corrigiendo = null; error = ''">{{ db.esTesorero && p.estado === 'pendiente' ? 'Revisar' : esMiembro && p.estado === 'pendiente' ? 'Ver / corregir' : 'Ver' }}</button></td>
+          <td><button class="btn sec sm" @click="detalle = p; corrigiendo = null; error = ''">{{ db.puede('pagos', 2) && p.estado === 'pendiente' ? 'Revisar' : p.miembroId === db.miembroActual?.id && p.estado === 'pendiente' ? 'Ver / corregir' : 'Ver' }}</button></td>
         </tr>
         <tr v-if="!lista.length"><td colspan="9" class="vacio">No hay pagos con estos filtros</td></tr>
       </tbody>
-      <tfoot v-if="lista.length"><tr><td :colspan="db.rol !== 'miembro' ? 6 : 5">Total ({{ lista.length }} pagos)</td><td class="n">{{ usd(total.usd) }}</td><td colspan="2" class="n">{{ bs(total.bs) }}</td></tr></tfoot>
+      <tfoot v-if="lista.length"><tr><td :colspan="!esMiembro ? 6 : 5">Total ({{ lista.length }} pagos)</td><td class="n">{{ usd(total.usd) }}</td><td colspan="2" class="n">{{ bs(total.bs) }}</td></tr></tfoot>
     </table>
   </div>
 
@@ -144,12 +145,12 @@ function exportar() {
       <label>Nota <input v-model="corrigiendo.nota" /></label>
       <div class="acciones"><button class="btn">Guardar corrección</button><button type="button" class="btn sec" @click="corrigiendo = null">Cancelar</button></div>
     </form>
-    <div v-else-if="esMiembro && puedeCorregir(detalle)" class="acciones" style="margin-top: 14px">
+    <div v-else-if="!db.puede('pagos', 2) && puedeCorregir(detalle)" class="acciones" style="margin-top: 14px">
       <button class="btn sec" @click="abrirCorregir(detalle)">Corregir</button>
       <button class="btn peligro" @click="confirmar('¿Borrar este pago? Aún no ha sido verificado.') && accion(() => db.eliminarPago(detalle.id))">Borrar</button>
       <span class="muted">Puede corregirlo o borrarlo mientras el Tesorero no lo haya verificado.</span>
     </div>
-    <div v-if="db.esTesorero && !corrigiendo" style="margin-top: 14px" class="grid">
+    <div v-if="db.puede('pagos', 2) && !corrigiendo" style="margin-top: 14px" class="grid">
       <template v-if="detalle.estado === 'pendiente'">
         <div class="acciones">
           <button class="btn ok" @click="verificar(detalle.id)">Verificar pago</button>
@@ -160,7 +161,7 @@ function exportar() {
           <button class="btn peligro" :disabled="!motivo" @click="accion(() => db.rechazarPago(detalle.id, motivo))">Rechazar</button>
         </div>
       </template>
-      <div class="acciones">
+      <div v-if="db.puede('pagos', 3)" class="acciones">
         <button class="btn peligro sm" @click="confirmar('¿Eliminar este pago definitivamente?') && accion(() => db.eliminarPago(detalle.id))">Eliminar pago</button>
       </div>
     </div>

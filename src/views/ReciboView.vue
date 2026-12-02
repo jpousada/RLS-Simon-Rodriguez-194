@@ -12,7 +12,7 @@ const route = useRoute()
 const pago = computed(() => db.pagos.find((p) => p.id === route.params.id))
 const miembro = computed(() => db.miembros.find((m) => m.id === pago.value?.miembroId))
 // El miembro solo ve sus propios recibos
-const permitido = computed(() => pago.value && (db.esTesorero || pago.value.miembroId === db.miembroActual?.id))
+const permitido = computed(() => pago.value && (db.puede('pagos') || pago.value.miembroId === db.miembroActual?.id))
 const d = computed(() => (pago.value ? datosRecibo(pago.value, miembro.value, db.config) : null))
 const enviando = ref(false)
 const aviso = ref('')
@@ -36,7 +36,7 @@ const imprimir = () => window.print()
     <div class="acciones no-print" style="margin-bottom: 12px">
       <RouterLink to="/pagos" class="btn sec">← Volver a pagos</RouterLink>
       <div class="acciones der">
-        <button v-if="db.esTesorero" class="btn sec" :disabled="enviando" @click="enviar">{{ enviando ? 'Enviando…' : pago.recibo?.enviadoEn ? 'Reenviar por correo' : 'Enviar por correo' }}</button>
+        <button v-if="db.puede('pagos', 2)" class="btn sec" :disabled="enviando" @click="enviar">{{ enviando ? 'Enviando…' : pago.recibo?.enviadoEn ? 'Reenviar por correo' : 'Enviar por correo' }}</button>
         <button class="btn" @click="imprimir">Imprimir / PDF</button>
       </div>
     </div>

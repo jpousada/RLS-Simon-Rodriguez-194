@@ -6,7 +6,8 @@ import Modal from '../components/Modal.vue'
 import Estado from '../components/Estado.vue'
 
 const db = useDb()
-const esMiembro = db.rol === 'miembro'
+// Sin el permiso «Préstamos de los hermanos» cada uno ve solo los suyos
+const esMiembro = !db.puede('prestamos')
 const filtro = ref('')
 const solicitud = ref(null)
 const aprobando = ref(null)
@@ -114,9 +115,9 @@ function rechazar() {
           <td class="n">{{ e ? usd(e.saldo) : '—' }}<div v-if="e?.vencidas" class="muted" style="color: var(--rojo)">{{ e.vencidas }} vencida(s), {{ e.diasMora }} días</div></td>
           <td><Estado :v="est" /><div v-if="p.motivoRechazo" class="muted">{{ p.motivoRechazo }}</div></td>
           <td>
-            <button v-if="db.esTesorero && p.estado === 'solicitado'" class="btn sm" @click="abrirAprobar(p)">Revisar</button>
+            <button v-if="db.puede('prestamos', 2) && p.estado === 'solicitado'" class="btn sm" @click="abrirAprobar(p)">Revisar</button>
             <button v-else-if="e" class="btn sec sm" @click="viendo = p">Ver cuotas</button>
-            <span v-else-if="esMiembro && p.estado === 'solicitado'" class="acciones"><button class="btn sec sm" @click="abrirEditar(p)">Corregir</button><button class="btn peligro sm" @click="retirar(p)">Retirar</button></span>
+            <span v-else-if="p.miembroId === db.miembroActual?.id && p.estado === 'solicitado'" class="acciones"><button class="btn sec sm" @click="abrirEditar(p)">Corregir</button><button class="btn peligro sm" @click="retirar(p)">Retirar</button></span>
           </td>
         </tr>
         <tr v-if="!lista.length"><td :colspan="esMiembro ? 7 : 8" class="vacio">No hay préstamos</td></tr>

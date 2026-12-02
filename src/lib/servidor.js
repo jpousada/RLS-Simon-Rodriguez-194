@@ -22,6 +22,7 @@ export const TABLAS = {
   cuentas: { tabla: 'cuentas' },
   auditoria: { tabla: 'auditoria', soloAgregar: true },
   asistencia: { tabla: 'asistencia', columnas: (x) => ({ grado: x.grado }) },
+  tenidas: { tabla: 'tenidas' },
 }
 
 export async function leerTabla(tabla) {
