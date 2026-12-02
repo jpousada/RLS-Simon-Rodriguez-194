@@ -1,7 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { fechaLarga, horaBonita, numeroSR, cuerpoConvocatoria, MEMBRETE_INICIAL } from '../utils/convocatoria'
-const props = defineProps({ tenida: { type: Object, required: true }, membrete: { type: Object, default: () => ({}) } })
+import { fechaLarga, horaBonita, numeroSR, cuerpoConvocatoria, MEMBRETE_INICIAL, TIPOS, GRADO_ABREV } from '../utils/convocatoria'
+const props = defineProps({ tenida: { type: Object, required: true }, membrete: { type: Object, default: () => ({}) }, conAsistencia: { type: Boolean, default: true } })
+const TITULOS = { Maestro: 'Maestros', Compañero: 'Compañeros', Aprendiz: 'Aprendices' }
+// Lista de asistencia guardada en la tenida por la Secretaría (por grado)
+const asis = computed(() => (props.conAsistencia && props.tenida.asistencia?.porGrado ? Object.entries(props.tenida.asistencia.porGrado).map(([g, x]) => ({ grado: g, titulo: TITULOS[g] || g, ...x })) : []))
 const m = computed(() => ({ ...MEMBRETE_INICIAL, ...props.membrete }))
 const logo = ref(true)
 const logoUrl = import.meta.env.BASE_URL + 'logo-logia.jpg'
@@ -34,6 +37,22 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
       <div><i>{{ m.cargoFirma }}</i></div>
     </div>
   </div>
+  <div v-if="asis.length" class="convocatoria cv-asistencia">
+    <div class="cv-nombre cv-nombre-chico"><span v-for="(p, i) in partes" :key="i">{{ p.pre }}<span class="cv-rojo">{{ p.ini }}</span>{{ p.resto }}</span></div>
+    <hr class="cv-linea" />
+    <div class="cv-titulo cv-titulo-chico">Registro de Asistencia</div>
+    <p class="cv-cuerpo" style="text-align: center">SR Nº <b>{{ numeroSR(tenida) }}</b> · Ten∴ {{ TIPOS[tenida.tipo] || tenida.tipo }} en grado de {{ GRADO_ABREV[tenida.grado] || tenida.grado }}<br />{{ fechaLarga(tenida.dia) }} · {{ horaBonita(tenida.hora) }}</p>
+    <div v-for="g in asis" :key="g.grado" class="cv-grupo">
+      <h4>{{ g.titulo }}: {{ g.asistieron.length }} de {{ g.convocados }}</h4>
+      <ol v-if="g.asistieron.length"><li v-for="n in g.asistieron" :key="n">Q∴H∴ {{ n }}</li></ol>
+      <p v-else class="cv-cuerpo"><i>Ninguno</i></p>
+    </div>
+    <p class="cv-cuerpo"><b>Total de asistentes: {{ tenida.asistencia.total }}</b></p>
+    <div class="cv-dos-firmas">
+      <div><div class="cv-raya"></div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i><br /><i>{{ m.cargoFirma }}</i></div>
+      <div><div class="cv-raya"></div><i>{{ tenida.venerable || '__________________' }}</i><br /><i>Venerable Maestro</i></div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -54,5 +73,14 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
 .cv-firma-img { display: block; margin: 0 auto -18px; max-height: 70px; max-width: 200px; }
 .cv-sello { position: absolute; right: 40px; top: -30px; max-height: 150px; max-width: 150px; opacity: .85; }
 .cv-raya { width: 260px; border-top: 1px solid #000; margin: 22px auto 4px; }
-@media print { .convocatoria { padding: 0; max-width: none; } }
+.cv-asistencia { margin-top: 24px; border-top: 1px dashed #bbb; }
+.cv-nombre-chico { font-size: 22px; }
+.cv-titulo-chico { font-size: 24px; }
+.cv-grupo h4 { margin: 12px 0 4px; font-size: 15px; }
+.cv-grupo ol { margin: 0; padding-left: 26px; columns: 2; column-gap: 28px; line-height: 1.5; }
+.cv-dos-firmas { display: flex; justify-content: space-around; text-align: center; margin-top: 36px; }
+@media print {
+  .convocatoria { padding: 0; max-width: none; }
+  .cv-asistencia { break-before: page; margin-top: 0; border-top: 0; }
+}
 </style>

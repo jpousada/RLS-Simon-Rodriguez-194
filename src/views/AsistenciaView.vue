@@ -159,16 +159,17 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
     <form class="grid" @submit.prevent="guardar">
       <div v-if="error" class="aviso error">{{ error }}</div>
       <div class="fila">
-        <label>Fecha de la tenida <input v-model="form.fecha" type="date" required /></label>
+        <label>Fecha de la tenida <input v-model="form.fecha" type="date" required :disabled="!!form.tenidaId" /></label>
         <label>Tema / trabajo <input v-model="form.tema" placeholder="Ej.: Instrucción del grado" /></label>
       </div>
-      <div class="acciones"><button type="button" class="btn sec sm" @click="todos(true)">Marcar todos presentes</button><button type="button" class="btn sec sm" @click="todos(false)">Quitar todos</button></div>
+      <div v-if="form.tenidaId" class="aviso info">La asistencia de esta tenida la marcó el Secretario en Secretaría y se cambia allá. Aquí solo complete las planchas: entregada, leída y su título.</div>
+      <div v-else class="acciones"><button type="button" class="btn sec sm" @click="todos(true)">Marcar todos presentes</button><button type="button" class="btn sec sm" @click="todos(false)">Quitar todos</button></div>
       <div class="tabla-wrap" style="max-height: 420px; overflow-y: auto"><table>
         <thead><tr><th>Hermano</th><th class="c">Asistió</th><th class="c">Plancha entregada</th><th class="c">Plancha leída</th><th>Título de la plancha</th></tr></thead>
         <tbody>
           <tr v-for="r in form.registros" :key="r.miembroId">
             <td>{{ r.nombre }}</td>
-            <td class="c"><input v-model="r.asistio" type="checkbox" :aria-label="'Asistió ' + r.nombre" /></td>
+            <td class="c"><input v-model="r.asistio" type="checkbox" :disabled="!!form.tenidaId" :aria-label="'Asistió ' + r.nombre" /></td>
             <td class="c"><input v-model="r.entregada" type="checkbox" :aria-label="'Plancha entregada ' + r.nombre" /></td>
             <td class="c"><input v-model="r.leida" type="checkbox" :aria-label="'Plancha leída ' + r.nombre" /></td>
             <td><input v-model="r.plancha" placeholder="Opcional" /></td>

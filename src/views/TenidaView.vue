@@ -17,6 +17,7 @@ const borrador = () => ({
   numero: 1 + Math.max(0, ...db.tenidas.filter((x) => x.anio === hoy().slice(0, 4)).map((x) => Number(x.numero) || 0)),
   venerable: db.config.venerable || '', secretario: db.miembros.find((m) => m.cargo === 'secretario')?.nombre || '', anio: hoy().slice(0, 4),
 })
+const TRAJES = ['rigor (Corbatín y Guantes Blancos)', 'orden']
 const nueva = ref(borrador())
 const tenida = computed(() => (esNueva.value ? nueva.value : db.tenidas.find((t) => t.id === route.params.id)))
 const membrete = computed(() => db.tenidas.find((t) => t.id === '_membrete') || {})
@@ -33,7 +34,9 @@ function guardar() {
   error.value = ''
   ok.value = ''
   try {
-    const t = db.guardarTenida({ ...f.value })
+    // La lista de asistencia guardada en la tenida no se toca desde el formulario de la convocatoria
+    const { asistencia, ...datos } = f.value
+    const t = db.guardarTenida(datos)
     f.value = { ...t }
     ok.value = esNueva.value ? 'Tenida creada. Ya puede imprimir la convocatoria y marcar la asistencia.' : 'Convocatoria guardada.'
     if (esNueva.value) router.replace('/secretaria/' + t.id)
@@ -95,7 +98,14 @@ const imprimir = () => window.print()
         <div class="fila">
           <label>Día de la tenida <input v-model="f.dia" type="date" required /></label>
           <label>Hora <input v-model="f.hora" type="time" required /></label>
-          <label>Traje <input v-model="f.vestimenta" placeholder="rigor (Corbatín y Guantes Blancos)" /></label>
+          <label>Traje
+            <select :value="TRAJES.includes(f.vestimenta) ? f.vestimenta : 'otro'" @change="f.vestimenta = $event.target.value === 'otro' ? '' : $event.target.value">
+              <option value="rigor (Corbatín y Guantes Blancos)">De rigor (Corbatín y Guantes Blancos)</option>
+              <option value="orden">De orden</option>
+              <option value="otro">Otro (escribirlo)</option>
+            </select>
+            <input v-if="!TRAJES.includes(f.vestimenta)" v-model="f.vestimenta" placeholder="Escriba el traje, ej.: oscuro" style="margin-top: 6px" />
+          </label>
         </div>
         <div class="fila">
           <label>Venerable Maestro <input v-model="f.venerable" /></label>
@@ -105,7 +115,7 @@ const imprimir = () => window.print()
         <label>Texto de la convocatoria (opcional: déjelo vacío para usar el texto automático) <textarea v-model="f.texto" rows="3"></textarea></label>
         <div class="acciones"><button class="btn">Guardar convocatoria</button></div>
       </form>
-      <div class="doc"><ConvocatoriaDoc :tenida="puedeEditar && f ? f : tenida" :membrete="membrete" /></div>
+      <div class="doc"><ConvocatoriaDoc :tenida="puedeEditar && f ? { ...f, asistencia: tenida.asistencia } : tenida" :membrete="membrete" /></div>
     </template>
 
     <template v-else>

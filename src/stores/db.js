@@ -18,6 +18,7 @@ const CLAVE = 'tesoreria-srod194-v1'
 const DATOS_INICIALES = Object.values(import.meta.glob('../data/datos-logia.json', { eager: true, import: 'default' }))[0] || null
 
 import { CONCEPTOS, METODOS } from '../utils/recibo'
+import { gradosConvocados } from '../utils/convocatoria'
 export { CONCEPTOS, METODOS }
 // Mismas secciones que la hoja «Resumen egresos» del Excel
 export const CAT_EGRESO = {
@@ -621,7 +622,7 @@ export const useDb = defineStore('db', {
       const t = this.tenidas.find((x) => x.id === tenidaId)
       if (!t) throw new Error('Tenida no encontrada')
       let n = 0
-      for (const grado of ['Maestro', 'Compañero', 'Aprendiz']) {
+      for (const grado of gradosConvocados(t.grado)) {
         const lista = this.miembros.filter((m) => m.activo !== false && m.grado === grado).sort((a, b) => a.nombre.localeCompare(b.nombre))
         if (!lista.length) continue
         let reg = this.asistencia.find((a) => a.grado === grado && a.tenidaId === tenidaId)
@@ -638,6 +639,14 @@ export const useDb = defineStore('db', {
           this.asistencia.push({ ...datos, id: uid(), creadoPor: this.usuario?.usuario, creadoEn: new Date().toISOString() })
         }
       }
+      // La lista queda guardada también dentro de la tenida, junto a su convocatoria
+      const presentes = {}
+      for (const grado of gradosConvocados(t.grado)) {
+        const conv = this.miembros.filter((m) => m.activo !== false && m.grado === grado)
+        if (conv.length) presentes[grado] = { convocados: conv.length, asistieron: conv.filter((m) => marcas[m.id]).map((m) => m.nombre).sort((a, b) => a.localeCompare(b)) }
+      }
+      const it = this.tenidas.findIndex((x) => x.id === tenidaId)
+      this.tenidas[it] = { ...t, asistencia: { porGrado: presentes, total: n, marcadoPor: this.usuario?.usuario, marcadoEn: new Date().toISOString() } }
       this.commit('Asistencia de tenida (Secretaría)', `SR N.º ${t.numero}-${t.anio} · ${n} asistentes`)
       return n
     },
