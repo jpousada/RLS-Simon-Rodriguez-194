@@ -18,10 +18,11 @@ const puedeCrear = computed(() => db.puede('secretaria', 'crear'))
 // Designar Secretario (solo VM y Tesorero)
 const maestros = computed(() => db.miembros.filter((m) => m.activo !== false && m.grado === 'Maestro').sort((a, b) => a.nombre.localeCompare(b.nombre)))
 const secretario = computed(() => db.miembros.find((m) => m.cargo === 'secretario'))
-function designar(id) {
+const orador = computed(() => db.miembros.find((m) => m.cargo === 'orador'))
+function designar(id, cargo = 'secretario') {
   error.value = ''
   ok.value = ''
-  try { db.designarCargo('secretario', id); ok.value = 'Secretario designado.' } catch (e) { error.value = e.message }
+  try { db.designarCargo(cargo, id); ok.value = (cargo === 'orador' ? 'Orador Fiscal' : 'Secretario') + ' designado.' } catch (e) { error.value = e.message }
 }
 
 const nueva = () => router.push('/secretaria/nueva')
@@ -63,10 +64,13 @@ function guardarMembrete() {
   <div v-if="error" class="aviso error">{{ error }}</div>
 
   <div v-if="db.rol === 'venerable'" class="card grid" style="margin-bottom: 12px">
-    <h2 style="margin: 0">Designar Secretario</h2>
+    <h2 style="margin: 0">Designar Secretario y Orador Fiscal</h2>
     <p class="muted" style="margin: 0">El Secretario crea las convocatorias y marca la asistencia de cada tenida. Lo marcado aparece solo en «Asistencia y planchas» de cada grado, donde los Vigilantes completan las planchas.</p>
     <label>Secretario
       <select :value="secretario?.id || ''" @change="designar($event.target.value)"><option value="">— Vacante —</option><option v-for="m in maestros" :key="m.id" :value="m.id">{{ m.nombre }}</option></select>
+    </label>
+    <label>Orador Fiscal (firma el registro de asistencia de cada convocatoria)
+      <select :value="orador?.id || ''" @change="designar($event.target.value, 'orador')"><option value="">— Vacante —</option><option v-for="m in maestros" :key="m.id" :value="m.id">{{ m.nombre }}</option></select>
     </label>
   </div>
 

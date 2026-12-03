@@ -214,7 +214,7 @@ async function crearCuenta() {
       </div>
       <div class="fila">
         <label>Cargo
-          <select v-model="editando.cargo"><option value="">Ninguno</option><option value="primer_vigilante">Primer Vigilante</option><option value="segundo_vigilante">Segundo Vigilante</option><option value="secretario">Secretario</option></select>
+          <select v-model="editando.cargo"><option value="">Ninguno</option><option value="primer_vigilante">Primer Vigilante</option><option value="segundo_vigilante">Segundo Vigilante</option><option value="secretario">Secretario</option><option value="orador">Orador Fiscal</option></select>
         </label>
         <label>Fecha de iniciación <input v-model="editando.fechaIniciacion" type="date" /></label>
       </div>

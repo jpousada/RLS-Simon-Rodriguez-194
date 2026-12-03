@@ -23,6 +23,8 @@ export const TABLAS = {
   auditoria: { tabla: 'auditoria', soloAgregar: true },
   asistencia: { tabla: 'asistencia', columnas: (x) => ({ grado: x.grado }) },
   tenidas: { tabla: 'tenidas' },
+  // v14: firmas con conformidad (quién firmó qué documento y cuándo)
+  firmasDoc: { tabla: 'firmas_doc', opcional: true },
 }
 
 export async function leerTabla(tabla) {

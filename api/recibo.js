@@ -6,6 +6,7 @@
 import nodemailer from 'nodemailer'
 import { createClient } from '@supabase/supabase-js'
 import { datosRecibo, htmlRecibo } from '../src/utils/recibo.js'
+import { autorizacionVigente } from '../src/utils/firmas.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido' })
@@ -48,9 +49,15 @@ export async function procesar(req, res, { sb, token, transporte, usuario }) {
 
   // 3) Enviar
   const d = datosRecibo(pago, miembro, fa?.data)
-  // Firma digital del Tesorero (menú «Firmas digitales»): va como imagen adjunta en línea en el recibo
+  // Firma digital del Tesorero (menú «Firmas digitales»): va como imagen adjunta en línea en el recibo,
+  // solo si el Tesorero autorizó su uso (v14) sobre la misma imagen que está cargada
   const firma = fa?.data?.firmas?.tesorero
-  const conFirma = !aviso && /^data:image\/(png|jpeg);base64,/.test(firma || '')
+  let autorizada = false
+  if (!aviso && firma) {
+    const { data: fd, error: efd } = await sb.from('firmas_doc').select('data').like('id', 'general:tesorero:%')
+    autorizada = !efd && !!autorizacionVigente((fd || []).map((x) => x.data), 'tesorero', firma)
+  }
+  const conFirma = !aviso && autorizada && /^data:image\/(png|jpeg);base64,/.test(firma || '')
   try {
     await transporte.sendMail({
       from: `"Tesorería ${d.logia}" <${usuario}>`,

@@ -1,21 +1,46 @@
 <script setup>
-// v13: firmas digitales del Venerable Maestro, los Vigilantes y el Tesorero.
-// Se guardan como imagen PNG (fondo transparente) en la configuración de la Logia y
-// aparecen sobre la línea de firma de recibos, reportes, hojas del libro, estado de cuenta,
-// registro de asistencia de la convocatoria y «Asistencia y planchas».
+// v13: firmas digitales del Venerable Maestro, los Vigilantes y el Tesorero. v14: también el Orador Fiscal.
+// La imagen se guarda (PNG sin fondo) en la configuración de la Logia, pero YA NO se coloca sola:
+//   · Registro de asistencia y convocatoria: cada firmante pulsa «Firmar» en ese documento y da su conformidad.
+//   · Recibos, reportes, libro, estado de cuenta y «Asistencia y planchas»: el dueño autoriza una vez ese uso
+//     (y puede retirarlo). Si se cambia la imagen de la firma, la autorización se cae y debe darla de nuevo.
 import { computed, nextTick, ref } from 'vue'
 import { useDb, CARGOS_FIRMA } from '../stores/db'
+import { CARGOS_USO_GENERAL, TITULOS_FIRMA } from '../utils/firmas'
+import { numeroSR } from '../utils/convocatoria'
+import { fecha, fechaHora } from '../utils/format'
 import Modal from '../components/Modal.vue'
 
 const db = useDb()
 const ok = ref('')
 const error = ref('')
-const cargos = computed(() => Object.entries(CARGOS_FIRMA).map(([cargo, titulo]) => ({ cargo, titulo, nombre: db.titularDe(cargo), firma: db.firmaDe(cargo) })))
+// VM y Tesorero ven todas las tarjetas; cada dueño de firma ve la suya
+const cargos = computed(() => Object.entries(CARGOS_FIRMA)
+  .filter(([cargo]) => db.esTesorero || db.esDuenoFirma(cargo))
+  .map(([cargo, titulo]) => ({ cargo, titulo, nombre: db.titularDe(cargo), firma: db.firmaImagen(cargo), general: CARGOS_USO_GENERAL.includes(cargo), autorizacion: db.autorizacionDe(cargo), dueno: db.esDuenoFirma(cargo) })))
 const DONDE = {
-  venerable: 'Recibos, reportes, hojas del libro, estado de cuenta, registro de asistencia de la convocatoria y «Asistencia y planchas» de los tres grados.',
-  tesorero: 'Recibos (en pantalla, PDF y correo), reportes, hojas del libro y estado de cuenta.',
-  primer_vigilante: '«Asistencia y planchas» de los Compañeros.',
-  segundo_vigilante: '«Asistencia y planchas» de los Aprendices.',
+  venerable: 'Registro de asistencia de cada convocatoria (cuando él lo firma). Con su autorización: recibos, reportes, hojas del libro, estado de cuenta y «Asistencia y planchas» de los tres grados.',
+  tesorero: 'Con su autorización: recibos (en pantalla, PDF y correo), reportes, hojas del libro y estado de cuenta.',
+  primer_vigilante: 'Con su autorización: «Asistencia y planchas» de los Compañeros.',
+  segundo_vigilante: 'Con su autorización: «Asistencia y planchas» de los Aprendices.',
+  orador: 'Registro de asistencia de cada convocatoria, solo cuando él pulsa «Firmar» en ese documento.',
+}
+const pendientes = computed(() => db.documentosPorFirmar)
+
+// Autorizar (o retirar) el uso de la firma en recibos, reportes y libros: solo su dueño
+const autorizando = ref(null)
+function abrirAutorizar(c) { ok.value = ''; error.value = ''; autorizando.value = { ...c, acepto: false, error: '' } }
+function autorizar() {
+  try {
+    db.autorizarFirmaGeneral(autorizando.value.cargo)
+    ok.value = 'Autorización guardada. Su firma ya aparece en los documentos indicados.'
+    autorizando.value = null
+  } catch (e) { autorizando.value.error = e.message }
+}
+function retirarAutorizacion(c) {
+  ok.value = ''; error.value = ''
+  if (!window.confirm('¿Retirar la autorización? Su firma dejará de aparecer en recibos, reportes y libros; quedará la línea para firmar a mano.')) return
+  try { db.retirarAutorizacionGeneral(c.cargo); ok.value = 'Autorización retirada.' } catch (e) { error.value = e.message }
 }
 
 // Convierte la imagen en una firma limpia: quita el fondo claro, recorta los bordes y la reduce
@@ -127,7 +152,7 @@ async function usarDibujo() {
 function guardar() {
   try {
     db.guardarFirma(editando.value.cargo, editando.value.vista)
-    ok.value = `Firma del ${editando.value.titulo} guardada. Ya aparece en los documentos.`
+    ok.value = `Firma del ${editando.value.titulo} guardada. Solo se coloca en un documento cuando el ${editando.value.titulo} da su conformidad.`
     editando.value = null
   } catch (e) {
     editando.value.error = e.message
@@ -135,22 +160,43 @@ function guardar() {
 }
 function quitar(c) {
   ok.value = ''; error.value = ''
-  if (!window.confirm(`¿Quitar la firma digital del ${c.titulo}? Los documentos volverán a mostrar la línea para firmar a mano.`)) return
+  if (!window.confirm(`¿Quitar la firma digital del ${c.titulo}? Los documentos que aún no firmó mostrarán la línea para firmar a mano. Los que ya firmó la conservan.`)) return
   try { db.guardarFirma(c.cargo, null); ok.value = `Firma del ${c.titulo} quitada.` } catch (e) { error.value = e.message }
 }
 </script>
 
 <template>
   <h1>Firmas digitales</h1>
-  <p class="muted">Cargue la firma del Venerable Maestro, de los Vigilantes y del Tesorero. Desde ese momento aparece impresa sobre la línea de firma de los documentos (pantalla, impresión y PDF). Si un cargo no tiene firma cargada, el documento sigue mostrando la línea para firmar a mano.</p>
+  <p class="muted">La firma de cada hermano <b>no se coloca sola</b>: solo aparece en un documento cuando su dueño da su conformidad.</p>
+  <ul class="muted" style="margin-top: 0">
+    <li><b>Convocatoria y registro de asistencia:</b> cada firmante (Secretario, Venerable Maestro y Orador Fiscal) abre el documento, pulsa «Firmar», revisa lo que firma y acepta. Si el documento cambia después, su firma queda sin efecto y debe firmar de nuevo.</li>
+    <li><b>Recibos, reportes, libro, estado de cuenta y «Asistencia y planchas»:</b> el dueño de la firma autoriza una vez ese uso aquí, y puede retirarlo cuando quiera.</li>
+    <li>Si un cargo no tiene firma, o su dueño no la ha dado, el documento muestra la línea para firmar a mano.</li>
+  </ul>
   <div v-if="ok" class="aviso ok">{{ ok }}</div>
   <div v-if="error" class="aviso error">{{ error }}</div>
+
+  <div v-if="pendientes.length" class="card" style="margin-bottom: 16px">
+    <h2 style="margin-top: 0">Documentos que esperan su firma</h2>
+    <div class="tabla-wrap"><table>
+      <thead><tr><th>Documento</th><th>Tenida</th><th>Firma como</th><th></th></tr></thead>
+      <tbody>
+        <tr v-for="p in pendientes" :key="p.tenida.id + p.tipo + p.cargo">
+          <td>{{ p.tipo }} SR Nº {{ numeroSR(p.tenida) }}<div v-if="p.anulada" class="muted">Cambió después de que usted firmó</div></td>
+          <td>{{ fecha(p.tenida.dia) }} · {{ p.tenida.motivo }}</td>
+          <td>{{ TITULOS_FIRMA[p.cargo] }}</td>
+          <td><RouterLink class="btn sm" :to="{ path: '/convocatorias', query: { ver: p.tenida.id } }">Abrir y firmar</RouterLink></td>
+        </tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div v-if="!cargos.length" class="aviso info">Usted no tiene un cargo con firma digital.</div>
 
   <div class="firmas-grid">
     <div v-for="c in cargos" :key="c.cargo" class="card firma-card">
       <h2 style="margin: 0">{{ c.titulo }}</h2>
       <div class="muted">{{ c.nombre || 'Cargo sin titular' }}
-        <template v-if="!c.nombre"> · <RouterLink :to="c.cargo.includes('vigilante') ? '/asistencia' : '/configuracion'">{{ c.cargo.includes('vigilante') ? 'designarlo en Asistencia' : 'escribir el nombre en Configuración' }}</RouterLink></template>
+        <template v-if="!c.nombre && db.esTesorero"> · <RouterLink :to="c.cargo.includes('vigilante') ? '/asistencia' : c.cargo === 'orador' ? (db.rol === 'venerable' ? '/secretaria' : '/miembros') : '/configuracion'">{{ c.cargo.includes('vigilante') ? 'designarlo en Asistencia' : c.cargo === 'orador' ? (db.rol === 'venerable' ? 'designarlo en Secretaría' : 'indicarlo en su ficha de Miembros') : 'escribir el nombre en Configuración' }}</RouterLink></template>
       </div>
       <div class="firma-muestra">
         <img v-if="c.firma" :src="c.firma" :alt="'Firma del ' + c.titulo" />
@@ -158,12 +204,35 @@ function quitar(c) {
         <div class="firma-raya">{{ c.nombre || '______________' }}<br /><b>{{ c.titulo }}</b></div>
       </div>
       <div class="muted" style="font-size: .85rem">Se usa en: {{ DONDE[c.cargo] }}</div>
+      <div v-if="c.general && c.firma" style="font-size: .85rem">
+        <span v-if="c.autorizacion" class="badge b-ok">Autorizada</span><span v-else class="badge b-neu">Sin autorizar</span>
+        <span v-if="c.autorizacion" class="muted"> por {{ c.autorizacion.nombre || c.autorizacion.usuario }} el {{ fechaHora(c.autorizacion.fecha) }} para recibos, reportes y libros.</span>
+        <span v-else class="muted"> Hasta que el {{ c.titulo }} la autorice, no aparece en recibos, reportes ni libros.</span>
+      </div>
       <div class="acciones">
-        <button class="btn sm" @click="abrir(c)">{{ c.firma ? 'Cambiar firma' : 'Cargar firma' }}</button>
-        <button v-if="c.firma" class="btn peligro sm" @click="quitar(c)">Quitar</button>
+        <template v-if="db.esTesorero">
+          <button class="btn sm" @click="abrir(c)">{{ c.firma ? 'Cambiar firma' : 'Cargar firma' }}</button>
+          <button v-if="c.firma" class="btn peligro sm" @click="quitar(c)">Quitar</button>
+        </template>
+        <template v-if="c.dueno && c.general && c.firma">
+          <button v-if="!c.autorizacion" class="btn sm" @click="abrirAutorizar(c)">Autorizar mi firma en recibos y reportes</button>
+          <button v-else class="btn sec sm" @click="retirarAutorizacion(c)">Retirar mi autorización</button>
+        </template>
+        <span v-if="c.dueno && !c.firma" class="muted" style="font-size: .85rem">Su firma no está cargada. Pídasela al Venerable Maestro o al Tesorero.</span>
       </div>
     </div>
   </div>
+
+  <Modal v-if="autorizando" :titulo="'Autorizar firma del ' + autorizando.titulo" @cerrar="autorizando = null">
+    <div class="grid">
+      <p style="margin: 0">Con esta autorización su firma aparecerá en: <b>{{ DONDE[autorizando.cargo].replace('Con su autorización: ', '') }}</b></p>
+      <div class="firma-muestra"><img :src="autorizando.firma" alt="Su firma" /><div class="firma-raya">{{ autorizando.nombre || '______________' }}<br /><b>{{ autorizando.titulo }}</b></div></div>
+      <p class="muted" style="margin: 0">Puede retirarla cuando quiera desde esta misma pantalla. Si alguien cambia la imagen de su firma, la autorización se anula sola.</p>
+      <label style="display: flex; gap: 8px; align-items: flex-start; font-weight: 600"><input v-model="autorizando.acepto" type="checkbox" style="width: auto; margin-top: 3px" /> Reconozco esta firma como mía y autorizo que se coloque en esos documentos.</label>
+      <div v-if="autorizando.error" class="aviso error">{{ autorizando.error }}</div>
+      <div class="acciones"><button type="button" class="btn" :disabled="!autorizando.acepto" @click="autorizar">Autorizar</button><button type="button" class="btn sec" @click="autorizando = null">Cancelar</button></div>
+    </div>
+  </Modal>
 
   <Modal v-if="editando" :titulo="'Firma del ' + editando.titulo" @cerrar="editando = null">
     <div class="grid">

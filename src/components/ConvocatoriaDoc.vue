@@ -2,9 +2,31 @@
 import { computed, ref } from 'vue'
 import { useDb } from '../stores/db'
 import { fechaLarga, horaBonita, numeroSR, cuerpoConvocatoria, MEMBRETE_INICIAL, TIPOS, GRADO_ABREV } from '../utils/convocatoria'
-const props = defineProps({ tenida: { type: Object, required: true }, membrete: { type: Object, default: () => ({}) }, conAsistencia: { type: Boolean, default: true } })
+import { huellaConvocatoria, huellaActa } from '../utils/firmas'
+import FirmaConforme from './FirmaConforme.vue'
+// firmable: false mientras la convocatoria tenga cambios sin guardar (no se firma un borrador)
+const props = defineProps({ tenida: { type: Object, required: true }, membrete: { type: Object, default: () => ({}) }, conAsistencia: { type: Boolean, default: true }, firmable: { type: Boolean, default: true } })
 const db = useDb()
-const firmaVM = computed(() => db.firmaDe('venerable'))
+// v14: las firmas ya no se colocan solas. Cada firmante pulsa «Firmar» y da su conformidad.
+//   Convocatoria (1.ª página): Secretario. Registro de asistencia (2.ª página): Secretario, Venerable Maestro y Orador Fiscal.
+const guardada = computed(() => !!props.tenida.id && props.tenida.id !== 'nueva')
+const docConv = computed(() => (guardada.value ? 'conv:' + props.tenida.id : ''))
+const docActa = computed(() => (guardada.value ? 'acta:' + props.tenida.id : ''))
+const hConv = computed(() => huellaConvocatoria(props.tenida))
+const hActa = computed(() => huellaActa(props.tenida))
+const nombreOrador = computed(() => db.firmaEnDoc(docActa.value, 'orador', hActa.value).reg?.nombre || db.titularDe('orador'))
+const resumenConv = computed(() => [
+  `Convocatoria SR Nº ${numeroSR(props.tenida)}`,
+  `Ten∴ ${TIPOS[props.tenida.tipo] || props.tenida.tipo || ''} en grado de ${GRADO_ABREV[props.tenida.grado] || props.tenida.grado || ''}`,
+  `Día: ${fechaLarga(props.tenida.dia)} · Hora: ${horaBonita(props.tenida.hora)}`,
+  ...(props.tenida.motivo ? ['Motivo: ' + props.tenida.motivo] : []),
+  ...(props.tenida.vestimenta ? ['Traje: ' + props.tenida.vestimenta] : []),
+])
+const resumenActa = computed(() => [
+  `Registro de asistencia · SR Nº ${numeroSR(props.tenida)} · ${fechaLarga(props.tenida.dia)}`,
+  ...asis.value.map((g) => `${g.titulo} (${g.asistieron.length} de ${g.convocados}): ${g.asistieron.join(', ') || 'ninguno'}`),
+  `Total de asistentes: ${props.tenida.asistencia?.total ?? 0}`,
+])
 const TITULOS = { Maestro: 'Maestros', Compañero: 'Compañeros', Aprendiz: 'Aprendices' }
 // Lista de asistencia guardada en la tenida por la Secretaría (por grado)
 const asis = computed(() => (props.conAsistencia && props.tenida.asistencia?.porGrado ? Object.entries(props.tenida.asistencia.porGrado).map(([g, x]) => ({ grado: g, titulo: TITULOS[g] || g, ...x })) : []))
@@ -34,10 +56,11 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
     <p class="cv-fraternal"><b><i>Muy Fraternalmente</i></b></p>
     <div class="cv-firma">
       <img v-if="m.sello" :src="m.sello" alt="" class="cv-sello" />
-      <img v-if="m.firma" :src="m.firma" alt="" class="cv-firma-img" />
-      <div class="cv-raya"></div>
-      <div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i></div>
-      <div><i>{{ m.cargoFirma }}</i></div>
+      <FirmaConforme :doc="docConv" cargo="secretario" :huella="hConv" :descripcion="'Convocatoria SR Nº ' + numeroSR(tenida)" :resumen="resumenConv" :nombre="tenida.secretario" :firmable="firmable">
+        <div class="cv-raya"></div>
+        <div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i></div>
+        <div><i>{{ m.cargoFirma }}</i></div>
+      </FirmaConforme>
     </div>
   </div>
   <div v-if="asis.length" class="convocatoria cv-asistencia">
@@ -51,9 +74,16 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
       <p v-else class="cv-cuerpo"><i>Ninguno</i></p>
     </div>
     <p class="cv-cuerpo"><b>Total de asistentes: {{ tenida.asistencia.total }}</b></p>
-    <div class="cv-dos-firmas">
-      <div><img v-if="m.firma" :src="m.firma" alt="" class="cv-firma-img" /><div class="cv-raya"></div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i><br /><i>{{ m.cargoFirma }}</i></div>
-      <div><img v-if="firmaVM" :src="firmaVM" alt="" class="cv-firma-img" /><div class="cv-raya"></div><i>{{ tenida.venerable || '__________________' }}</i><br /><i>Venerable Maestro</i></div>
+    <div class="cv-dos-firmas cv-tres">
+      <FirmaConforme :doc="docActa" cargo="secretario" :huella="hActa" :descripcion="'Registro de asistencia de la tenida SR Nº ' + numeroSR(tenida)" :resumen="resumenActa" :nombre="tenida.secretario">
+        <div class="cv-raya"></div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i><br /><i>{{ m.cargoFirma }}</i>
+      </FirmaConforme>
+      <FirmaConforme :doc="docActa" cargo="venerable" :huella="hActa" :descripcion="'Registro de asistencia de la tenida SR Nº ' + numeroSR(tenida)" :resumen="resumenActa" :nombre="tenida.venerable">
+        <div class="cv-raya"></div><i>{{ tenida.venerable || '__________________' }}</i><br /><i>Venerable Maestro</i>
+      </FirmaConforme>
+      <FirmaConforme :doc="docActa" cargo="orador" :huella="hActa" :descripcion="'Registro de asistencia de la tenida SR Nº ' + numeroSR(tenida)" :resumen="resumenActa" :nombre="nombreOrador">
+        <div class="cv-raya"></div><i>{{ nombreOrador || '__________________' }}</i><br /><i>Orador Fiscal</i>
+      </FirmaConforme>
     </div>
   </div>
 </template>
@@ -82,6 +112,9 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
 .cv-grupo h4 { margin: 12px 0 4px; font-size: 15px; }
 .cv-grupo ol { margin: 0; padding-left: 26px; columns: 2; column-gap: 28px; line-height: 1.5; }
 .cv-dos-firmas { display: flex; justify-content: space-around; align-items: flex-end; text-align: center; margin-top: 36px; }
+.cv-tres { gap: 12px; align-items: flex-start; }
+.cv-tres > * { flex: 1 1 0; min-width: 0; }
+.cv-tres .cv-raya { width: 90%; max-width: 200px; }
 @media print {
   .convocatoria { padding: 0; max-width: none; }
   .cv-asistencia { break-before: page; margin-top: 0; border-top: 0; }

@@ -50,6 +50,11 @@ const misPagos = computed(() => (yo.value ? db.pagos.filter((p) => p.miembroId =
     <span v-if="ultimaTasa"> Última tasa: {{ bs(ultimaTasa.valor) }} del {{ fecha(ultimaTasa.fecha) }}.</span>
   </div>
 
+  <div v-if="db.documentosPorFirmar.length" class="aviso info">
+    Tiene {{ db.documentosPorFirmar.length }} documento(s) esperando su firma (convocatorias o registros de asistencia).
+    <RouterLink to="/firmas">Revisar y firmar</RouterLink>
+  </div>
+
   <!-- MIEMBRO -->
   <template v-if="db.rol === 'miembro'">
     <div v-if="!yo" class="aviso warn">Su usuario no está vinculado a un miembro. Pida al Tesorero que lo vincule.</div>

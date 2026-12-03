@@ -19,6 +19,7 @@ const DATOS_INICIALES = Object.values(import.meta.glob('../data/datos-logia.json
 
 import { CONCEPTOS, METODOS } from '../utils/recibo'
 import { gradosConvocados } from '../utils/convocatoria'
+import { TITULOS_FIRMA, CARGOS_USO_GENERAL, huella, idFirma, autorizacionVigente, ultimaFirma, huellaConvocatoria, huellaActa } from '../utils/firmas'
 export { CONCEPTOS, METODOS }
 // Mismas secciones que la hoja «Resumen egresos» del Excel
 export const CAT_EGRESO = {
@@ -54,9 +55,10 @@ export const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual
 // Administrador = acceso total (Tesorero y Venerable Maestro). Usuario = cada hermano, solo lo suyo.
 export const ROLES = { tesorero: 'Administrador (Tesorero)', venerable: 'Administrador (Venerable Maestro)', miembro: 'Miembro' }
 // Datos que cada miembro puede editar de su propia ficha (igual que en supabase/esquema.sql)
-const CARGOS_NOMBRE = { primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario' }
+const CARGOS_NOMBRE = { primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario', orador: 'Orador Fiscal' }
 // v13: firmas digitales (imagen PNG guardada en la configuración de la Logia, tabla ajustes)
-export const CARGOS_FIRMA = { venerable: 'Venerable Maestro', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', tesorero: 'Tesorero' }
+// v14: también el Orador Fiscal (firma el registro de asistencia de la convocatoria)
+export const CARGOS_FIRMA = { venerable: 'Venerable Maestro', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', orador: 'Orador Fiscal', tesorero: 'Tesorero' }
 export const CAMPOS_EDITABLES = { telefono: 'Teléfono', direccion: 'Dirección', profesion: 'Profesión u oficio', fechaNacimiento: 'Fecha de nacimiento', emergencia: 'Contacto de emergencia' }
 
 export { normCedula, normTexto } from '../utils/format'
@@ -135,6 +137,7 @@ function estadoInicial() {
     prestamos: [],
     permisos: [],
     tenidas: [],
+    firmasDoc: [],
     mesesCerrados: [],
     auditoria: [],
   }
@@ -233,12 +236,50 @@ export const useDb = defineStore('db', {
     miCargo() {
       return this.miembroActual?.cargo || ''
     },
-    // Firma digital y nombre de quien ocupa cada cargo (para los documentos)
+    // Imagen de firma cargada para un cargo (el Secretario usa la de «Membrete, firma y sello»)
+    firmaImagen(s) {
+      return (cargo) => (cargo === 'secretario' ? s.tenidas.find((t) => t.id === '_membrete')?.firma || null : s.config.firmas?.[cargo] || null)
+    },
+    // v14: firma para recibos, reportes, libro, estado de cuenta y «Asistencia y planchas».
+    // Solo aparece si su dueño autorizó ese uso (y sobre la misma imagen que hay cargada hoy).
     firmaDe(s) {
-      return (cargo) => s.config.firmas?.[cargo] || null
+      return (cargo) => {
+        const img = s.config.firmas?.[cargo] || null
+        return CARGOS_USO_GENERAL.includes(cargo) && autorizacionVigente(s.firmasDoc, cargo, img) ? img : null
+      }
+    },
+    autorizacionDe(s) {
+      return (cargo) => autorizacionVigente(s.firmasDoc, cargo, s.config.firmas?.[cargo] || null)
     },
     titularDe(s) {
       return (cargo) => (cargo === 'tesorero' || cargo === 'venerable' ? s.config[cargo] || '' : s.miembros.find((m) => m.cargo === cargo)?.nombre || '')
+    },
+    // ¿El usuario conectado es el dueño de la firma de ese cargo? (VM y Tesorero por su rol; los demás por el cargo de su ficha)
+    esDuenoFirma() {
+      return (cargo) => (cargo === 'venerable' || cargo === 'tesorero' ? this.rol === cargo : !!cargo && this.miCargo === cargo)
+    },
+    misCargosFirma() {
+      return Object.keys(TITULOS_FIRMA).filter((c) => this.esDuenoFirma(c))
+    },
+    // Convocatorias y registros de asistencia recientes (últimos 60 días o futuros) que esperan la firma del usuario
+    documentosPorFirmar(s) {
+      const desde = addDays(hoy(), -60)
+      const out = []
+      for (const t of s.tenidas) {
+        if (t.id === '_membrete' || (t.dia || '') < desde) continue
+        const docs = [{ doc: 'conv:' + t.id, tipo: 'Convocatoria', cargos: ['secretario'], h: huellaConvocatoria(t) }]
+        if (t.asistencia?.porGrado) docs.push({ doc: 'acta:' + t.id, tipo: 'Registro de asistencia', cargos: ['secretario', 'venerable', 'orador'], h: huellaActa(t) })
+        for (const d of docs) for (const c of d.cargos) if (this.esDuenoFirma(c) && this.firmaEnDoc(d.doc, c, d.h).estado !== 'firmada') out.push({ tenida: t, tipo: d.tipo, cargo: c, anulada: this.firmaEnDoc(d.doc, c, d.h).estado === 'anulada' })
+      }
+      return out.sort((a, b) => (b.tenida.dia || '').localeCompare(a.tenida.dia || ''))
+    },
+    // Estado de la firma de un cargo en un documento: { estado: 'firmada' | 'anulada' | 'pendiente', reg }
+    firmaEnDoc(s) {
+      return (doc, cargo, huellaActual) => {
+        const reg = ultimaFirma(s.firmasDoc, doc, cargo)
+        if (!reg) return { estado: 'pendiente', reg: null }
+        return { estado: reg.huella === huellaActual ? 'firmada' : 'anulada', reg }
+      }
     },
     tasasOrdenadas(s) {
       return [...s.tasas].sort((a, b) => b.fecha.localeCompare(a.fecha))
@@ -313,7 +354,13 @@ export const useDb = defineStore('db', {
       for (const [col, def] of Object.entries(TABLAS)) {
         if (col === 'auditoria' && !this.puede('auditoria')) { datos[col] = []; continue }
         if ((col === 'ingresos' || col === 'egresos') && !['caja', 'libro', 'reportes'].some((v) => this.puede(v))) { datos[col] = []; continue }
-        datos[col] = (await leerTabla(def.tabla)).map((f) => f.data)
+        try {
+          datos[col] = (await leerTabla(def.tabla)).map((f) => f.data)
+        } catch (e) {
+          // Tabla nueva que aún no se creó en Supabase (falta correr el SQL): la app sigue funcionando
+          if (!def.opcional) throw e
+          datos[col] = []
+        }
       }
       const aj = Object.fromEntries((await leerTabla('ajustes')).map((f) => [f.id, f.data]))
       datos.auditoria.sort((a, b) => b.fecha.localeCompare(a.fecha))
@@ -376,7 +423,7 @@ export const useDb = defineStore('db', {
     },
     // Venerable Maestro y Tesorero designan los Vigilantes (un solo hermano por cargo)
     designarCargo(cargo, miembroId) {
-      if (!this.esTesorero) throw new Error('Solo el Venerable Maestro o el Tesorero pueden designar los Vigilantes')
+      if (!this.esTesorero) throw new Error('Solo el Venerable Maestro o el Tesorero pueden designar los cargos')
       for (const x of this.miembros) if (x.cargo === cargo && x.id !== miembroId) x.cargo = ''
       const m = this.miembros.find((x) => x.id === miembroId)
       if (m) m.cargo = cargo
@@ -601,7 +648,7 @@ export const useDb = defineStore('db', {
         await supabase.auth.signOut()
         this.perfil = null
         const base = estadoInicial()
-        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios', 'asistencia', 'permisos', 'tenidas']) st[k] = [] ; st.cuentas = base.cuentas })
+        this.$patch((st) => { for (const k of ['miembros', 'pagos', 'prestamos', 'ingresos', 'egresos', 'tasas', 'auditoria', 'usuarios', 'asistencia', 'permisos', 'tenidas', 'firmasDoc']) st[k] = [] ; st.cuentas = base.cuentas })
         for (const k in ultimoGuardado) delete ultimoGuardado[k]
         return
       }
@@ -625,6 +672,36 @@ export const useDb = defineStore('db', {
       else delete firmas[cargo]
       this.config = { ...this.config, firmas }
       this.commit(imagen ? 'Cargar firma digital' : 'Quitar firma digital', CARGOS_FIRMA[cargo])
+    },
+
+    // ---------- v14: firma con conformidad ----------
+    // El dueño de la firma la coloca en un documento después de revisarlo y aceptar.
+    // doc: 'conv:<id>' (convocatoria) o 'acta:<id>' (registro de asistencia). huellaDoc: huella del contenido firmado.
+    firmarDocumento({ doc, cargo, huella: huellaDoc, nombre, descripcion }) {
+      if (!this.esDuenoFirma(cargo)) throw new Error('Solo el ' + (TITULOS_FIRMA[cargo] || cargo) + ' puede colocar esta firma')
+      const firma = this.firmaImagen(cargo)
+      if (!firma) throw new Error(cargo === 'secretario' ? 'Su firma no está cargada. Cárguela en Secretaría → «Membrete, firma y sello».' : 'Su firma digital no está cargada. Pídale al Venerable Maestro o al Tesorero que la cargue en «Firmas digitales».')
+      const uidUsuario = this.usuario?.id
+      // Las firmas anteriores propias de ese documento se reemplazan
+      this.firmasDoc = this.firmasDoc.filter((r) => !(r.doc === doc && r.cargo === cargo && r.userId === uidUsuario))
+      this.firmasDoc.push({ id: idFirma(doc, cargo, uid()), doc, cargo, huella: huellaDoc, firma, nombre: nombre || this.miembroActual?.nombre || this.usuario?.nombre || '', userId: uidUsuario, usuario: this.usuario?.usuario, fecha: new Date().toISOString(), descripcion: descripcion || '' })
+      this.commit('Firmar documento', `${TITULOS_FIRMA[cargo]} · ${descripcion || doc}`)
+    },
+    retirarFirmaDoc(doc, cargo) {
+      const antes = this.firmasDoc.length
+      this.firmasDoc = this.firmasDoc.filter((r) => !(r.doc === doc && r.cargo === cargo && r.userId === this.usuario?.id))
+      if (this.firmasDoc.length === antes) throw new Error('Solo quien firmó puede retirar su firma')
+      this.commit('Retirar firma', `${TITULOS_FIRMA[cargo]} · ${doc}`)
+    },
+    // Autorización de uso general (recibos, reportes, libro, estado de cuenta, asistencia y planchas)
+    autorizarFirmaGeneral(cargo) {
+      if (!CARGOS_USO_GENERAL.includes(cargo)) throw new Error('Esta firma solo se coloca documento por documento')
+      const img = this.config.firmas?.[cargo]
+      if (!img) throw new Error('Primero debe estar cargada la firma')
+      this.firmarDocumento({ doc: 'general', cargo, huella: huella(img), nombre: this.titularDe(cargo), descripcion: 'Uso en recibos, reportes y libros' })
+    },
+    retirarAutorizacionGeneral(cargo) {
+      this.retirarFirmaDoc('general', cargo)
     },
 
     // ---------- Configuración ----------

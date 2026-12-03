@@ -529,3 +529,33 @@ revoke all on function public.login_exitoso() from public;
 grant execute on function public.login_bloqueo(text) to anon, authenticated;
 grant execute on function public.login_fallo(text) to anon, authenticated;
 grant execute on function public.login_exitoso() to authenticated;
+
+-- ---------- v14: firma con conformidad (y Orador Fiscal) ----------
+-- La firma de un hermano ya no se coloca sola. Cada fila de firmas_doc dice que el DUEÑO de la firma
+-- aceptó firmar un documento: 'conv:<tenida>' (convocatoria), 'acta:<tenida>' (registro de asistencia) o
+-- 'general' (autoriza su firma en recibos, reportes y libros). Solo el dueño la crea y solo él la retira.
+create table if not exists public.firmas_doc (id text primary key, data jsonb not null, user_id uuid not null default auth.uid(), creado timestamptz default now());
+alter table public.firmas_doc enable row level security;
+grant select, insert, update, delete on public.firmas_doc to authenticated;
+revoke all on public.firmas_doc from anon;
+
+-- ¿El usuario conectado es el dueño de la firma de ese cargo?
+-- VM y Tesorero por su rol; Vigilantes, Secretario y Orador Fiscal por el cargo de su ficha.
+create or replace function public.puede_firmar(p_cargo text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.acceso_vigente() and case
+    when p_cargo in ('venerable', 'tesorero') then public.mi_rol() = p_cargo
+    when p_cargo in ('primer_vigilante', 'segundo_vigilante', 'secretario', 'orador') then public.mi_cargo() = p_cargo
+    else false end, false)
+$$;
+grant execute on function public.puede_firmar(text) to authenticated;
+
+drop policy if exists ver on public.firmas_doc;
+drop policy if exists firmar on public.firmas_doc;
+drop policy if exists retirar on public.firmas_doc;
+create policy ver on public.firmas_doc for select to authenticated using (public.acceso_vigente());
+create policy firmar on public.firmas_doc for insert to authenticated
+  with check (user_id = auth.uid() and data->>'userId' = auth.uid()::text and id = data->>'id'
+    and id like (data->>'doc') || ':' || (data->>'cargo') || ':%' and public.puede_firmar(data->>'cargo'));
+-- Sin política de modificación: una firma no se edita. Quien firmó puede retirarla.
+create policy retirar on public.firmas_doc for delete to authenticated using (user_id = auth.uid());

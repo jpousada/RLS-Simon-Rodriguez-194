@@ -5,6 +5,7 @@ import { useDb } from '../stores/db'
 import { fecha, hoy } from '../utils/format'
 import { numeroSR, horaBonita, gradosConvocados, TIPOS, GRADO_ABREV } from '../utils/convocatoria'
 import ConvocatoriaDoc from '../components/ConvocatoriaDoc.vue'
+import { huellaConvocatoria } from '../utils/firmas'
 import Encabezado from '../components/Encabezado.vue'
 
 const db = useDb()
@@ -29,6 +30,8 @@ const ok = ref('')
 
 // Formulario de la convocatoria
 const f = ref(null)
+// v14: la convocatoria se firma solo cuando no hay cambios sin guardar
+const sinCambios = computed(() => !f.value || !tenida.value || huellaConvocatoria(f.value) === huellaConvocatoria(tenida.value))
 watch(tenida, (t) => { if (t && !f.value) f.value = { ...t } }, { immediate: true })
 function guardar() {
   error.value = ''
@@ -115,11 +118,11 @@ const imprimir = () => window.print()
         <label>Texto de la convocatoria (opcional: déjelo vacío para usar el texto automático) <textarea v-model="f.texto" rows="3"></textarea></label>
         <div class="acciones"><button class="btn">Guardar convocatoria</button></div>
       </form>
-      <div class="doc"><ConvocatoriaDoc :tenida="puedeEditar && f ? { ...f, asistencia: tenida.asistencia } : tenida" :membrete="membrete" /></div>
+      <div class="doc"><ConvocatoriaDoc :tenida="puedeEditar && f ? { ...f, asistencia: tenida.asistencia } : tenida" :membrete="membrete" :firmable="sinCambios" /></div>
     </template>
 
     <template v-else>
-      <div v-if="puedeMarcar" class="aviso info no-print">Marque a los hermanos que asistieron y pulse «Guardar asistencia». Queda escrito en «Asistencia y planchas» de cada grado; los Vigilantes solo completan las planchas.</div>
+      <div v-if="puedeMarcar" class="aviso info no-print">Marque a los hermanos que asistieron y pulse «Guardar asistencia». Queda escrito en «Asistencia y planchas» de cada grado; los Vigilantes solo completan las planchas. El registro de asistencia sale como 2.ª página de la convocatoria, donde lo firman el Secretario, el Venerable Maestro y el Orador Fiscal; si se cambia la lista después de firmado, esas firmas quedan sin efecto y deben firmar de nuevo.</div>
       <div class="doc">
         <Encabezado :titulo="'Registro de asistencia · SR Nº ' + numeroSR(tenida)" :subtitulo="`Ten∴ ${TIPOS[tenida.tipo] || tenida.tipo} en grado de ${GRADO_ABREV[tenida.grado]} · ${fecha(tenida.dia)} ${horaBonita(tenida.hora)} · ${tenida.motivo}`" />
         <div v-for="g in grupos" :key="g.grado" style="margin-bottom: 14px">

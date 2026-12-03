@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { useDb } from '../stores/db'
 import { fecha } from '../utils/format'
 import { numeroSR, horaBonita } from '../utils/convocatoria'
@@ -8,7 +9,10 @@ import ConvocatoriaDoc from '../components/ConvocatoriaDoc.vue'
 const db = useDb()
 const lista = computed(() => db.tenidas.filter((t) => t.id !== '_membrete').sort((a, b) => (b.dia || '').localeCompare(a.dia || '')))
 const membrete = computed(() => db.tenidas.find((t) => t.id === '_membrete') || {})
-const viendo = ref(null)
+// v14: «/convocatorias?ver=<id>» abre directo esa convocatoria (enlace desde «Documentos que esperan su firma»)
+const route = useRoute()
+const viendoId = ref(route.query.ver || null)
+const viendo = computed({ get: () => (viendoId.value ? db.tenidas.find((t) => t.id === viendoId.value) || null : null), set: (t) => { viendoId.value = t ? t.id : null } })
 const imprimir = () => window.print()
 </script>
 

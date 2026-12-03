@@ -3,9 +3,9 @@
 // Se descarga ya lleno con los miembros actuales; el Tesorero lo completa y lo sube.
 import { normCedula, normTexto } from './format.js'
 
-export const CARGOS = { '': '', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario' }
+export const CARGOS = { '': '', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario', orador: 'Orador Fiscal' }
 const GRADOS = ['Aprendiz', 'Compañero', 'Maestro']
-const COLUMNAS = ['Cédula', 'Nombre', 'Grado (Aprendiz / Compañero / Maestro)', 'Cargo (Primer Vigilante / Segundo Vigilante / Secretario / vacío)', 'Fecha de iniciación (dd/mm/aaaa)', 'Fecha de aumento de salario (dd/mm/aaaa)', 'Fecha de exaltación (dd/mm/aaaa)', 'Teléfono', 'Correo']
+const COLUMNAS = ['Cédula', 'Nombre', 'Grado (Aprendiz / Compañero / Maestro)', 'Cargo (Primer Vigilante / Segundo Vigilante / Secretario / Orador Fiscal / vacío)', 'Fecha de iniciación (dd/mm/aaaa)', 'Fecha de aumento de salario (dd/mm/aaaa)', 'Fecha de exaltación (dd/mm/aaaa)', 'Teléfono', 'Correo']
 
 const aDMY = (iso) => (iso ? iso.split('-').reverse().join('/') : '')
 
@@ -20,7 +20,7 @@ export function generarFormato(XLSX, miembros) {
     ['Cómo llenar este formato'],
     ['1. No cambie las columnas Cédula ni Nombre: sirven para encontrar a cada hermano.'],
     ['2. Grado: escriba Aprendiz, Compañero o Maestro.'],
-    ['3. Cargo: escriba Primer Vigilante o Segundo Vigilante solo en el hermano que lo ocupa; deje vacío en los demás.'],
+    ['3. Cargo: escriba Primer Vigilante, Segundo Vigilante, Secretario u Orador Fiscal solo en el hermano que lo ocupa; deje vacío en los demás.'],
     ['4. Fechas en formato día/mes/año, por ejemplo 15/03/2019. Deje vacío si no aplica (un Aprendiz no tiene aumento de salario ni exaltación).'],
     ['5. Guarde el archivo y súbalo en la página: Miembros → Subir formato de fichas.'],
     ['Las celdas vacías no borran lo que ya esté cargado en la página.'],
