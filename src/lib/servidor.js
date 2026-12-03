@@ -39,6 +39,7 @@ export async function leerTabla(tabla) {
 export function mensajeError(e) {
   const m = e?.message || String(e)
   if (/row-level security|permission denied/i.test(m)) return 'No tiene permiso para hacer este cambio.'
+  if (/captcha/i.test(m)) return 'No se pudo comprobar que usted es una persona (verificación de seguridad). Espere a que aparezca la marca de verificación y vuelva a intentarlo; si sigue fallando, recargue la página.'
   if (/Invalid login credentials/i.test(m)) return 'Correo o contraseña incorrectos.'
   if (/Email not confirmed/i.test(m)) return 'Debe confirmar su correo antes de entrar (revise su bandeja de entrada).'
   if (/No autorizado|lista de miembros/i.test(m)) return 'Sus datos no aparecen en la lista de miembros del Taller.'

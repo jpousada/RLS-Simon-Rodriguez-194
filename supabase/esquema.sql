@@ -468,3 +468,64 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 revoke all on all tables in schema public from anon;
 grant execute on function public.puede_registrarse(text, text) to anon, authenticated;
+
+-- ---------- v13: bloqueo temporal tras varios intentos fallidos de entrar ----------
+-- 5 contraseñas equivocadas seguidas para el mismo usuario (en 15 minutos) → bloqueo de 15 minutos.
+-- La tabla no tiene políticas: nadie la lee ni la cambia directamente, solo estas funciones.
+create table if not exists public.intentos_login (
+  usuario text primary key,
+  fallos int not null default 0,
+  bloqueado_hasta timestamptz,
+  ultimo timestamptz not null default now()
+);
+alter table public.intentos_login enable row level security;
+revoke all on public.intentos_login from anon, authenticated;
+
+-- Segundos de bloqueo que le quedan a este usuario (0 = puede intentar)
+create or replace function public.login_bloqueo(p_usuario text) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select greatest(0, ceil(extract(epoch from (bloqueado_hasta - now()))))::int
+    from public.intentos_login where usuario = lower(trim(p_usuario)) and bloqueado_hasta > now()
+  ), 0)
+$$;
+
+-- Anota una contraseña equivocada. Devuelve intentos restantes y segundos de bloqueo.
+create or replace function public.login_fallo(p_usuario text) returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_u text := lower(trim(coalesce(p_usuario, '')));
+  v_max int := 5;
+  v_min interval := interval '15 minutes';
+  r public.intentos_login;
+begin
+  if v_u = '' or length(v_u) > 200 then return json_build_object('restantes', v_max, 'bloqueo', 0); end if;
+  delete from public.intentos_login where ultimo < now() - interval '1 day';
+  insert into public.intentos_login (usuario, fallos, ultimo) values (v_u, 0, now()) on conflict (usuario) do nothing;
+  select * into r from public.intentos_login where usuario = v_u for update;
+  if r.bloqueado_hasta > now() then
+    return json_build_object('restantes', 0, 'bloqueo', ceil(extract(epoch from (r.bloqueado_hasta - now())))::int);
+  end if;
+  -- Si el último fallo fue hace más de 15 minutos, el conteo empieza de nuevo
+  if r.ultimo < now() - v_min or r.bloqueado_hasta is not null then r.fallos := 0; end if;
+  r.fallos := r.fallos + 1;
+  if r.fallos >= v_max then
+    update public.intentos_login set fallos = 0, bloqueado_hasta = now() + v_min, ultimo = now() where usuario = v_u;
+    return json_build_object('restantes', 0, 'bloqueo', extract(epoch from v_min)::int);
+  end if;
+  update public.intentos_login set fallos = r.fallos, bloqueado_hasta = null, ultimo = now() where usuario = v_u;
+  return json_build_object('restantes', v_max - r.fallos, 'bloqueo', 0);
+end $$;
+
+-- Al entrar bien se borra el conteo (solo el de la propia cuenta)
+create or replace function public.login_exitoso() returns void
+language sql security definer set search_path = public as $$
+  delete from public.intentos_login where usuario = lower(auth.email())
+$$;
+
+revoke all on function public.login_bloqueo(text) from public;
+revoke all on function public.login_fallo(text) from public;
+revoke all on function public.login_exitoso() from public;
+grant execute on function public.login_bloqueo(text) to anon, authenticated;
+grant execute on function public.login_fallo(text) to anon, authenticated;
+grant execute on function public.login_exitoso() to authenticated;

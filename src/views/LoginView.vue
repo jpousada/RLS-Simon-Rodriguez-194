@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDb } from '../stores/db'
 import { cargarDemo } from '../utils/demo'
+import Captcha from '../components/Captcha.vue'
 
 const db = useDb()
 const router = useRouter()
@@ -19,12 +20,37 @@ const correoRec = ref('')
 const reg = ref({ cedula: '', correo: '', clave: '', clave2: '' })
 const logo = ref(true)
 const logoUrl = import.meta.env.BASE_URL + "logo-logia.jpg" // archivo en public/
+// v13: verificación de Cloudflare Turnstile (si está configurada)
+const captcha = ref('')
+const captchaRef = ref(null)
+const enviando = ref(false)
+async function tokenCaptcha() {
+  if (!captchaRef.value?.activo) return undefined
+  // Normalmente el token llega solo en 1 o 2 segundos; se espera hasta 10
+  for (let i = 0; i < 50 && !captcha.value; i++) await new Promise((r) => setTimeout(r, 200))
+  if (!captcha.value) throw new Error('Falta completar la verificación de seguridad (la casilla de Cloudflare). Márquela y vuelva a intentarlo.')
+  return captcha.value
+}
+// Envuelve cada envío: pide el token, evita doble clic y renueva el token al terminar
+async function conCaptcha(fn) {
+  if (enviando.value) return
+  error.value = ''
+  enviando.value = true
+  try {
+    await fn(await tokenCaptcha())
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    enviando.value = false
+    captchaRef.value?.reiniciar()
+  }
+}
 
 async function registrarse() {
   error.value = ''
   if (reg.value.clave !== reg.value.clave2) return (error.value = 'Las contraseñas no coinciden')
-  try {
-    const r = await db.registrarse(reg.value)
+  await conCaptcha(async (token) => {
+    const r = await db.registrarse(reg.value, token)
     if (r === 'confirmar') {
       info.value = 'Le enviamos un correo para confirmar su cuenta. Ábralo, pulse el enlace y luego vuelva aquí para entrar.'
       modo.value = 'entrar'
@@ -32,32 +58,24 @@ async function registrarse() {
       return
     }
     router.push('/')
-  } catch (e) {
-    error.value = e.message
-  }
+  })
 }
 
 async function entrar() {
-  error.value = ''
-  try {
-    await db.entrar(usuario.value, clave.value)
+  await conCaptcha(async (token) => {
+    await db.entrar(usuario.value, clave.value, token)
     router.push('/')
-  } catch (e) {
-    error.value = e.message
-  }
+  })
 }
 
 async function recuperar() {
-  error.value = ''
   info.value = ''
-  try {
-    await db.pedirCambioClave(correoRec.value)
+  await conCaptcha(async (token) => {
+    await db.pedirCambioClave(correoRec.value, token)
     info.value = `Si ${correoRec.value} tiene una cuenta, le llegará en unos minutos un correo para crear una nueva contraseña. Revise también la carpeta de spam.`
     modo.value = 'entrar'
     usuario.value = correoRec.value
-  } catch (e) {
-    error.value = e.message
-  }
+  })
 }
 
 async function crearTesorero() {
@@ -104,13 +122,13 @@ async function demo() {
         <form v-if="modo === 'entrar'" class="grid" @submit.prevent="entrar">
           <label>{{ db.modoServidor ? 'Correo o cédula' : 'Cédula, correo o usuario' }} <input v-model="usuario" type="text" autocomplete="username" required /></label>
           <label>Contraseña <input v-model="clave" type="password" autocomplete="current-password" required /></label>
-          <button class="btn">Entrar</button>
+          <button class="btn" :disabled="enviando">{{ enviando ? 'Entrando…' : 'Entrar' }}</button>
           <p v-if="db.modoServidor" class="muted" style="margin: 0">¿Primera vez? Use la pestaña «Primer ingreso». Si el Tesorero le creó el acceso, escriba su cédula en ambos campos.</p>
         </form>
         <form v-else-if="modo === 'recuperar'" class="grid" @submit.prevent="recuperar">
           <p class="muted" style="margin: 0">Escriba el correo con el que entra a la página. Le enviaremos un enlace para crear una nueva contraseña. Si no tiene correo o no recuerda cuál usó, pida ayuda al Tesorero.</p>
           <label>Correo <input v-model="correoRec" type="text" autocomplete="username" required /></label>
-          <button class="btn">Enviarme el enlace</button>
+          <button class="btn" :disabled="enviando">Enviarme el enlace</button>
           <a href="#" style="text-align: center" @click.prevent="modo = 'entrar'; error = ''">Volver a «Entrar»</a>
         </form>
         <form v-else class="grid" @submit.prevent="registrarse">
@@ -119,8 +137,9 @@ async function demo() {
           <label>Correo <input v-model="reg.correo" type="email" required /></label>
           <label>Contraseña (mínimo 6 caracteres) <input v-model="reg.clave" type="password" autocomplete="new-password" required /></label>
           <label>Repetir contraseña <input v-model="reg.clave2" type="password" autocomplete="new-password" required /></label>
-          <button class="btn">Crear mi acceso</button>
+          <button class="btn" :disabled="enviando">Crear mi acceso</button>
         </form>
+        <Captcha ref="captchaRef" v-model="captcha" style="margin-top: 12px" />
       </template>
 
       <template v-else>

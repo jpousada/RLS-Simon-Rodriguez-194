@@ -46,6 +46,7 @@ const enlaces = computed(() => {
     { to: '/reportes', txt: 'Reportes', roles: ['tesorero', 'venerable'], vista: 'reportes' },
     { to: '/auditoria', txt: 'Auditoría', roles: ['tesorero', 'venerable'], vista: 'auditoria' },
     { to: '/roles-permisos', txt: 'Roles y permisos', roles: ['tesorero', 'venerable'] },
+    { to: '/firmas', txt: 'Firmas digitales', roles: ['tesorero', 'venerable'] },
     { to: '/configuracion', txt: 'Configuración', roles: ['tesorero', 'venerable'] },
   ]
   return todos.filter((e) => e.roles.includes(r) || (e.vista && db.puede(e.vista)))

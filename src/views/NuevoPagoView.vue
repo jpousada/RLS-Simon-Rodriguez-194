@@ -149,10 +149,12 @@ function otro() {
         <input v-model="montoDolares" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Ej.: 15" />
         <span class="muted">Escriba cuántos $ quiere pagar y la app llena el monto{{ f.moneda === 'Bs' ? ' en bolívares' : '' }}.</span>
       </label>
-      <div v-if="estadoCuotas && f.concepto === 'cuota' && estadoCuotas.deuda > 0" class="acciones" style="align-self: end">
+      <div v-if="f.concepto === 'cuota' && estadoCuotas && estadoCuotas.cuota > 0" class="acciones" style="align-self: end">
         <button type="button" class="btn sec sm" @click="usarDeuda(estadoCuotas.cuota)">Una cuota: {{ usd(estadoCuotas.cuota) }} = {{ bs(round2(estadoCuotas.cuota * tasa.valor)) }}</button>
-        <button type="button" class="btn sec sm" @click="usarDeuda(estadoCuotas.deuda)">Todo lo pendiente: {{ usd(estadoCuotas.deuda) }} = {{ bs(round2(estadoCuotas.deuda * tasa.valor)) }}</button>
+        <button v-if="estadoCuotas.deuda > 0" type="button" class="btn sec sm" @click="usarDeuda(estadoCuotas.deuda)">Todo lo pendiente: {{ usd(estadoCuotas.deuda) }} = {{ bs(round2(estadoCuotas.deuda * tasa.valor)) }}</button>
+        <span v-else class="muted">Este hermano está al día.</span>
       </div>
+      <div v-else-if="f.concepto === 'cuota' && !esMiembro && !f.miembroId" class="muted" style="align-self: end">Elija el miembro y aparecerán los botones «Una cuota» y «Todo lo pendiente».</div>
     </div>
 
     <div class="aviso" :class="tasa ? 'info' : 'error'">

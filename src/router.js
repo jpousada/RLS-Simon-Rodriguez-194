@@ -26,6 +26,7 @@ const routes = [
   { path: '/caja', component: () => import('./views/CajaView.vue'), meta: { roles: TA, vista: 'caja', titulo: 'Ingresos y egresos' } },
   { path: '/reportes', component: () => import('./views/ReportesView.vue'), meta: { roles: TA, vista: 'reportes', titulo: 'Reportes' } },
   { path: '/roles-permisos', component: () => import('./views/RolesPermisosView.vue'), meta: { roles: T, titulo: 'Roles y permisos' } },
+  { path: '/firmas', component: () => import('./views/FirmasView.vue'), meta: { roles: T, titulo: 'Firmas digitales' } },
   { path: '/configuracion', component: () => import('./views/ConfiguracionView.vue'), meta: { roles: T, titulo: 'Configuración' } },
   { path: '/auditoria', component: () => import('./views/AuditoriaView.vue'), meta: { roles: TA, vista: 'auditoria', titulo: 'Auditoría' } },
   { path: '/libro/resumen', component: () => import('./views/LibroResumenView.vue'), meta: { roles: TA, vista: 'libro', titulo: 'Resumen' } },

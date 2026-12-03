@@ -43,7 +43,8 @@ export function datosRecibo(p, miembro, config) {
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 // HTML para el correo (estilos en línea, como piden los programas de correo)
-export function htmlRecibo(d, aviso = false) {
+// conFirma: el correo lleva adjunta (cid:firma-tesorero) la firma digital del Tesorero
+export function htmlRecibo(d, aviso = false, conFirma = false) {
   const fila = (k, v) => (v ? `<tr><td style="padding:6px 10px;color:#555;white-space:nowrap;vertical-align:top">${esc(k)}</td><td style="padding:6px 10px;font-weight:600">${esc(v)}</td></tr>` : '')
   return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;border:1px solid #d8dee9;border-radius:8px;overflow:hidden">
   <div style="background:#1f3a5f;color:#fff;padding:16px 20px">
@@ -57,7 +58,7 @@ export function htmlRecibo(d, aviso = false) {
       ${fila('Monto', d.monto)}${fila('Equivalente', d.equivalente)}${fila('Concepto', d.concepto)}${fila('Detalle', d.detalle)}
       ${fila('Forma de pago', d.metodo)}${fila('Referencia', d.referencia)}${fila('Fecha del pago', d.fechaPago)}${aviso ? '' : fila('Fecha del recibo', d.fechaRecibo)}${fila('Cédula', d.cedula)}
     </table>
-    <p style="margin:18px 0 0">T∴A∴F∴,<br>${d.tesorero ? `<b>${esc(d.tesorero)}</b><br><span style="color:#555">Tesorero</span>` : '<b>La Tesorería</b>'}</p>
+    <p style="margin:18px 0 0">T∴A∴F∴,<br>${!aviso && conFirma ? '<img src="cid:firma-tesorero" alt="Firma del Tesorero" style="display:block;max-height:60px;max-width:200px;margin:6px 0 -4px">' : ''}${d.tesorero ? `<b>${esc(d.tesorero)}</b><br><span style="color:#555">Tesorero</span>` : '<b>La Tesorería</b>'}</p>
   </div>
   <div style="background:#f4f6f9;color:#777;font-size:12px;padding:10px 20px">Correo automático de la página de Tesorería. ${aviso ? 'Puede seguir el estado de su pago en «Mis pagos».' : 'Puede ver e imprimir este recibo en «Mis pagos».'}</div>
 </div>`

@@ -55,6 +55,8 @@ export const FRECUENCIAS = { semanal: 'Semanal', quincenal: 'Quincenal', mensual
 export const ROLES = { tesorero: 'Administrador (Tesorero)', venerable: 'Administrador (Venerable Maestro)', miembro: 'Miembro' }
 // Datos que cada miembro puede editar de su propia ficha (igual que en supabase/esquema.sql)
 const CARGOS_NOMBRE = { primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', secretario: 'Secretario' }
+// v13: firmas digitales (imagen PNG guardada en la configuración de la Logia, tabla ajustes)
+export const CARGOS_FIRMA = { venerable: 'Venerable Maestro', primer_vigilante: 'Primer Vigilante', segundo_vigilante: 'Segundo Vigilante', tesorero: 'Tesorero' }
 export const CAMPOS_EDITABLES = { telefono: 'Teléfono', direccion: 'Dirección', profesion: 'Profesión u oficio', fechaNacimiento: 'Fecha de nacimiento', emergencia: 'Contacto de emergencia' }
 
 export { normCedula, normTexto } from '../utils/format'
@@ -68,6 +70,43 @@ async function hash(texto) {
     for (const c of 'srod194:' + texto) h = ((h << 5) + h + c.charCodeAt(0)) | 0
     return 'x' + (h >>> 0).toString(16)
   }
+}
+
+// ---------- v13: bloqueo tras intentos fallidos ----------
+// En modo servidor lo lleva Supabase (funciones login_bloqueo / login_fallo). En modo local, este navegador.
+const MAX_INTENTOS = 5
+const BLOQUEO_MS = 15 * 60 * 1000
+export function mensajeBloqueo(seg) {
+  const min = Math.max(1, Math.ceil(seg / 60))
+  return `Demasiados intentos fallidos. Por seguridad, el acceso con este usuario está bloqueado ${min} minuto(s). Si olvidó su contraseña use «¿Olvidó su contraseña?» o pida ayuda al Tesorero.`
+}
+function leerIntentos() {
+  try { return JSON.parse(localStorage.getItem(CLAVE + '-intentos') || '{}') } catch { return {} }
+}
+function guardarIntentos(x) {
+  try { localStorage.setItem(CLAVE + '-intentos', JSON.stringify(x)) } catch { /* nada */ }
+}
+function bloqueoLocal(u) {
+  const r = leerIntentos()[u]
+  return r?.hasta > Date.now() ? Math.ceil((r.hasta - Date.now()) / 1000) : 0
+}
+function falloLocal(u) {
+  const todos = leerIntentos()
+  const ahora = Date.now()
+  let r = todos[u] || { fallos: 0, ultimo: 0, hasta: 0 }
+  if (r.hasta > ahora) return { restantes: 0, bloqueo: Math.ceil((r.hasta - ahora) / 1000) }
+  if (r.ultimo < ahora - BLOQUEO_MS || r.hasta) r = { fallos: 0, ultimo: 0, hasta: 0 }
+  r.fallos += 1
+  r.ultimo = ahora
+  let res = { restantes: MAX_INTENTOS - r.fallos, bloqueo: 0 }
+  if (r.fallos >= MAX_INTENTOS) { r = { fallos: 0, ultimo: ahora, hasta: ahora + BLOQUEO_MS }; res = { restantes: 0, bloqueo: BLOQUEO_MS / 1000 } }
+  todos[u] = r
+  guardarIntentos(todos)
+  return res
+}
+function exitoLocal(u) {
+  const todos = leerIntentos()
+  if (todos[u]) { delete todos[u]; guardarIntentos(todos) }
 }
 
 function estadoInicial() {
@@ -193,6 +232,13 @@ export const useDb = defineStore('db', {
     },
     miCargo() {
       return this.miembroActual?.cargo || ''
+    },
+    // Firma digital y nombre de quien ocupa cada cargo (para los documentos)
+    firmaDe(s) {
+      return (cargo) => s.config.firmas?.[cargo] || null
+    },
+    titularDe(s) {
+      return (cargo) => (cargo === 'tesorero' || cargo === 'venerable' ? s.config[cargo] || '' : s.miembros.find((m) => m.cargo === cargo)?.nombre || '')
     },
     tasasOrdenadas(s) {
       return [...s.tasas].sort((a, b) => b.fecha.localeCompare(a.fecha))
@@ -405,10 +451,10 @@ export const useDb = defineStore('db', {
       return !!m && m.activo !== false && m.habilitado !== false
     },
     // «¿Olvidó su contraseña?»: Supabase envía al correo un enlace para poner una nueva
-    async pedirCambioClave(correo) {
+    async pedirCambioClave(correo, captchaToken) {
       if (!correo.includes('@')) throw new Error('Si entra con su cédula, pida al Tesorero o al Venerable Maestro que le restablezcan la clave (volverá a ser su cédula).')
       if (!modoServidor) throw new Error('En modo local la contraseña la restablece el Tesorero en Configuración → Usuarios.')
-      const { error } = await supabase.auth.resetPasswordForEmail(correo.trim().toLowerCase(), { redirectTo: window.location.origin + window.location.pathname })
+      const { error } = await supabase.auth.resetPasswordForEmail(correo.trim().toLowerCase(), { redirectTo: window.location.origin + window.location.pathname, ...(captchaToken ? { captchaToken } : {}) })
       if (error) throw new Error(mensajeError(error))
     },
     // Pantalla de nueva clave: abre la sesión del enlace del correo y guarda la contraseña
@@ -471,10 +517,22 @@ export const useDb = defineStore('db', {
       this.log('Roles y permisos', `${this.nombreMiembro(miembroId)} · ${VISTAS[vista].nombre}: ${txt(acciones)}${antes ? ` (antes: ${txt(accionesDePermiso(antes))})` : ''}`)
       this.guardar()
     },
-    async entrar(usuario, clave) {
+    async entrar(usuario, clave, captchaToken) {
       if (modoServidor) {
-        const { data, error } = await supabase.auth.signInWithPassword({ email: correoDeAcceso(usuario), password: clave })
-        if (error) throw new Error(mensajeError(error))
+        const email = correoDeAcceso(usuario)
+        // v13: bloqueo temporal tras 5 contraseñas equivocadas (lo lleva el servidor)
+        const { data: espera } = await supabase.rpc('login_bloqueo', { p_usuario: email })
+        if (espera > 0) throw new Error(mensajeBloqueo(espera))
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password: clave, options: captchaToken ? { captchaToken } : undefined })
+        if (error) {
+          if (/Invalid login credentials/i.test(error.message || '')) {
+            const { data: r } = await supabase.rpc('login_fallo', { p_usuario: email })
+            if (r?.bloqueo > 0) throw new Error(mensajeBloqueo(r.bloqueo))
+            if (r && r.restantes <= 3) throw new Error(`${mensajeError(error)} Le quedan ${r.restantes} intento(s) antes de un bloqueo de 15 minutos.`)
+          }
+          throw new Error(mensajeError(error))
+        }
+        supabase.rpc('login_exitoso', {}).then(() => {}, () => {})
         try {
           await this._abrirSesion(data.user.id)
         } catch (e) {
@@ -487,7 +545,15 @@ export const useDb = defineStore('db', {
         return
       }
       const u = this.buscarUsuario(usuario)
-      if (!u || u.claveHash !== (await hash(clave))) throw new Error('Usuario o contraseña incorrectos')
+      const llave = String(usuario || '').trim().toLowerCase()
+      const espera = bloqueoLocal(llave)
+      if (espera > 0) throw new Error(mensajeBloqueo(espera))
+      if (!u || u.claveHash !== (await hash(clave))) {
+        const r = falloLocal(llave)
+        if (r.bloqueo > 0) throw new Error(mensajeBloqueo(r.bloqueo))
+        throw new Error('Usuario o contraseña incorrectos' + (r.restantes <= 3 ? `. Le quedan ${r.restantes} intento(s) antes de un bloqueo de 15 minutos.` : ''))
+      }
+      exitoLocal(llave)
       if (u.rol === 'miembro' && !this.enListaBlanca(u.miembroId)) throw new Error('Su acceso no está habilitado. Comuníquese con el Tesorero.')
       this.sesion = u.id
       sessionStorage.setItem(CLAVE + '-sesion', u.id)
@@ -502,7 +568,7 @@ export const useDb = defineStore('db', {
       } catch { /* nada */ }
     },
     // Primer ingreso de un miembro: lista blanca por cédula (miembro activo). El correo queda en su ficha.
-    async registrarse({ cedula, correo, clave }) {
+    async registrarse({ cedula, correo, clave }, captchaToken) {
       const ced = normCedula(cedula)
       const mail = (correo || '').trim().toLowerCase()
       if (!ced || !mail) throw new Error('Indique su cédula y su correo')
@@ -511,7 +577,7 @@ export const useDb = defineStore('db', {
         const { data: ok, error } = await supabase.rpc('puede_registrarse', { p_cedula: ced, p_correo: mail })
         if (error) throw new Error(mensajeError(error))
         if (!ok) throw new Error('Esa cédula no corresponde a un miembro activo del Taller, o ya tiene un acceso creado. Verifique la cédula o comuníquese con el Tesorero.')
-        const r = await supabase.auth.signUp({ email: mail, password: clave, options: { data: { cedula: ced } } })
+        const r = await supabase.auth.signUp({ email: mail, password: clave, options: { data: { cedula: ced }, ...(captchaToken ? { captchaToken } : {}) } })
         if (r.error) throw new Error(mensajeError(r.error))
         if (!r.data.session) return 'confirmar'
         await this._abrirSesion(r.data.user.id)
@@ -548,9 +614,24 @@ export const useDb = defineStore('db', {
       this.commit('Eliminar usuario', u?.usuario)
     },
 
+    // ---------- Firmas digitales (VM, Vigilantes y Tesorero) ----------
+    guardarFirma(cargo, imagen) {
+      if (!this.esTesorero) throw new Error('Solo el Venerable Maestro o el Tesorero cargan las firmas digitales')
+      if (!CARGOS_FIRMA[cargo]) throw new Error('Cargo desconocido')
+      if (imagen && !/^data:image\/(png|jpeg);base64,/.test(imagen)) throw new Error('La firma debe ser una imagen PNG o JPG')
+      if (imagen && imagen.length > 400000) throw new Error('La imagen de la firma es muy grande')
+      const firmas = { ...(this.config.firmas || {}) }
+      if (imagen) firmas[cargo] = imagen
+      else delete firmas[cargo]
+      this.config = { ...this.config, firmas }
+      this.commit(imagen ? 'Cargar firma digital' : 'Quitar firma digital', CARGOS_FIRMA[cargo])
+    },
+
     // ---------- Configuración ----------
     guardarConfig(cfg) {
-      this.config = { ...this.config, ...cfg }
+      // Las firmas solo se cambian en «Firmas digitales» (evita pisarlas con una copia vieja)
+      const { firmas, ...resto } = cfg || {}
+      this.config = { ...this.config, ...resto }
       this.commit('Actualizar configuración')
     },
 

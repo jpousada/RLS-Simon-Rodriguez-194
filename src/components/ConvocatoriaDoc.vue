@@ -1,7 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { useDb } from '../stores/db'
 import { fechaLarga, horaBonita, numeroSR, cuerpoConvocatoria, MEMBRETE_INICIAL, TIPOS, GRADO_ABREV } from '../utils/convocatoria'
 const props = defineProps({ tenida: { type: Object, required: true }, membrete: { type: Object, default: () => ({}) }, conAsistencia: { type: Boolean, default: true } })
+const db = useDb()
+const firmaVM = computed(() => db.firmaDe('venerable'))
 const TITULOS = { Maestro: 'Maestros', Compañero: 'Compañeros', Aprendiz: 'Aprendices' }
 // Lista de asistencia guardada en la tenida por la Secretaría (por grado)
 const asis = computed(() => (props.conAsistencia && props.tenida.asistencia?.porGrado ? Object.entries(props.tenida.asistencia.porGrado).map(([g, x]) => ({ grado: g, titulo: TITULOS[g] || g, ...x })) : []))
@@ -49,8 +52,8 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
     </div>
     <p class="cv-cuerpo"><b>Total de asistentes: {{ tenida.asistencia.total }}</b></p>
     <div class="cv-dos-firmas">
-      <div><div class="cv-raya"></div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i><br /><i>{{ m.cargoFirma }}</i></div>
-      <div><div class="cv-raya"></div><i>{{ tenida.venerable || '__________________' }}</i><br /><i>Venerable Maestro</i></div>
+      <div><img v-if="m.firma" :src="m.firma" alt="" class="cv-firma-img" /><div class="cv-raya"></div><i>Q∴H∴ {{ tenida.secretario || '__________________' }}</i><br /><i>{{ m.cargoFirma }}</i></div>
+      <div><img v-if="firmaVM" :src="firmaVM" alt="" class="cv-firma-img" /><div class="cv-raya"></div><i>{{ tenida.venerable || '__________________' }}</i><br /><i>Venerable Maestro</i></div>
     </div>
   </div>
 </template>
@@ -78,7 +81,7 @@ const cuerpo = computed(() => props.tenida.texto?.trim() || cuerpoConvocatoria(p
 .cv-titulo-chico { font-size: 24px; }
 .cv-grupo h4 { margin: 12px 0 4px; font-size: 15px; }
 .cv-grupo ol { margin: 0; padding-left: 26px; columns: 2; column-gap: 28px; line-height: 1.5; }
-.cv-dos-firmas { display: flex; justify-content: space-around; text-align: center; margin-top: 36px; }
+.cv-dos-firmas { display: flex; justify-content: space-around; align-items: flex-end; text-align: center; margin-top: 36px; }
 @media print {
   .convocatoria { padding: 0; max-width: none; }
   .cv-asistencia { break-before: page; margin-top: 0; border-top: 0; }

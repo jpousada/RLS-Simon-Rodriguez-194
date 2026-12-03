@@ -4,12 +4,13 @@ import { useDb } from '../stores/db'
 import { fecha, hoy } from '../utils/format'
 import Modal from '../components/Modal.vue'
 import Encabezado from '../components/Encabezado.vue'
+import Firmas from '../components/Firmas.vue'
 
 const db = useDb()
 const SECCIONES = [
-  { grado: 'Compañero', titulo: 'Compañeros', encargado: 'Primer Vigilante' },
-  { grado: 'Aprendiz', titulo: 'Aprendices', encargado: 'Segundo Vigilante' },
-  { grado: 'Maestro', titulo: 'Maestros', encargado: 'Secretario' },
+  { grado: 'Compañero', titulo: 'Compañeros', encargado: 'Primer Vigilante', firman: ['primer_vigilante', 'venerable'] },
+  { grado: 'Aprendiz', titulo: 'Aprendices', encargado: 'Segundo Vigilante', firman: ['segundo_vigilante', 'venerable'] },
+  { grado: 'Maestro', titulo: 'Maestros', encargado: 'Secretario', firman: ['venerable'] },
 ]
 const visibles = computed(() => SECCIONES.filter((s) => db.puedeVerAsistencia(s.grado)))
 const actual = ref(visibles.value.find((s) => db.puedeLlenarAsistencia(s.grado))?.grado || visibles.value[0]?.grado || '')
@@ -152,6 +153,7 @@ function todos(v) { for (const r of form.value.registros) r.asistio = v }
           <tr v-if="!tenidas.length"><td colspan="6" class="vacio">Aún no hay tenidas registradas</td></tr>
         </tbody>
       </table></div>
+      <Firmas :cargos="sec.firman" />
     </div>
   </template>
 

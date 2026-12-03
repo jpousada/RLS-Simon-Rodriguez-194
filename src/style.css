@@ -129,8 +129,10 @@ tfoot td { font-weight: 700; background: #fafbfc; }
 .doc-encab .l3 { font-size: 1rem; font-weight: 600; margin-top: 8px; }
 .doc table { font-size: .82rem; }
 .doc h3 { margin-top: 18px; color: var(--azul); border-bottom: 1px solid var(--borde); padding-bottom: 3px; }
-.firmas { display: grid; grid-template-columns: 1fr 1fr; gap: 50px; margin-top: 60px; text-align: center; font-size: .85rem; }
-.firmas div { border-top: 1px solid #333; padding-top: 6px; }
+.firmas { display: grid; grid-template-columns: 1fr 1fr; gap: 50px; margin-top: 60px; break-inside: avoid; text-align: center; font-size: .85rem; }
+.firmas .firma-col { display: flex; flex-direction: column; justify-content: flex-end; }
+.firmas .firma-linea { border-top: 1px solid #333; padding-top: 6px; }
+.firmas .firma-img { display: block; margin: 0 auto -8px; max-height: 70px; max-width: 220px; object-fit: contain; }
 
 @media print {
   .no-print, .topbar, .sidebar, .velo { display: none !important; }
